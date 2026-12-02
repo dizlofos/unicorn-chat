@@ -177,3 +177,24 @@ security.onsubmit=event=>{
 };
 refresh();
 setInterval(refresh,1500);
+
+const installButton=$('install');
+let installPrompt;
+window.addEventListener('beforeinstallprompt',event=>{
+ event.preventDefault();
+ installPrompt=event;
+ installButton.hidden=false;
+});
+installButton.onclick=async()=>{
+ const prompt=installPrompt;
+ installPrompt=null;
+ installButton.hidden=true;
+ if(prompt)await prompt.prompt();
+};
+window.addEventListener('appinstalled',()=>{
+ installPrompt=null;
+ installButton.hidden=true;
+});
+if('serviceWorker' in navigator){
+ navigator.serviceWorker.register('/sw.js').catch(error=>console.warn('Unicorn Chat:',error.message));
+}

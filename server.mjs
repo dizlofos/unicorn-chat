@@ -54,8 +54,13 @@ function avatarType(file){
   if(file.toString('ascii',0,4)==='RIFF'&&file.toString('ascii',8,12)==='WEBP')return 'image/webp';
   fail(400,'Выберите PNG, JPEG или WebP');
 }
-const page=readFileSync(new URL('./index.html',import.meta.url));
-const js=readFileSync(new URL('./client.js',import.meta.url));
+const publicFiles=new Map([
+  ['/', ['index.html','text/html; charset=utf-8']],
+  ['/client.js', ['client.js','text/javascript; charset=utf-8']],
+  ['/manifest.webmanifest', ['manifest.webmanifest','application/manifest+json']],
+  ['/sw.js', ['sw.js','text/javascript; charset=utf-8']],
+  ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
+].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
 const maxFile=8*1024*1024;
 const attempts=new Map();
 const wins=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
@@ -76,9 +81,10 @@ http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
   const reply=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
   try{
-    if(!post&&(p==='/'||p==='/client.js')){
-      res.writeHead(200,{'Content-Type':p==='/'?'text/html; charset=utf-8':'text/javascript; charset=utf-8'});
-      return res.end(p==='/'?page:js);
+    if((req.method==='GET'||req.method==='HEAD')&&publicFiles.has(p)){
+      const asset=publicFiles.get(p);
+      res.writeHead(200,{'Content-Type':asset.type,'Content-Length':asset.content.length});
+      return res.end(req.method==='HEAD'?undefined:asset.content);
     }
     if(post&&(p==='/api/register'||p==='/api/login')){
       const now=Date.now(), ip=req.socket.remoteAddress;
