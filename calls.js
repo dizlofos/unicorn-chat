@@ -1,5 +1,29 @@
 'use strict';
 
+const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.name);
+ window.captureUnicornMicrophone=async isCurrent=>{
+  const media=navigator.mediaDevices;
+  try{
+   return await media.getUserMedia({audio:true});
+  }catch(first){
+   let error=first;
+   if(retryableAudio(first)&&isCurrent()){
+    await new Promise(resolve=>setTimeout(resolve,240));
+    if(!isCurrent())throw new Error('Звонок отменён');
+    try{
+     return await media.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    }catch(second){error=second;}
+   }
+   let message='Не удалось включить микрофон. Проверьте настройки устройства и попробуйте снова.';
+   if(['NotAllowedError','SecurityError','PermissionDeniedError'].includes(error?.name))
+    message='Разрешите Unicorn Chat доступ к микрофону в настройках телефона или браузера.';
+   else if(['NotFoundError','DevicesNotFoundError'].includes(error?.name))
+    message='Микрофон не найден. Подключите микрофон и попробуйте снова.';
+   else if(retryableAudio(error))
+    message='Микрофон не запускается. Закройте другие звонки или диктофон, проверьте доступ к микрофону и попробуйте снова.';
+   throw Object.assign(new Error(message),{microphone:true});
+  }
+ };
 window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
  const el=id=>document.getElementById(id);
  const audio=el('callAudio'), panel=el('callPanel');
@@ -7,9 +31,9 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
  let current=null, connection=null, stream=null, busy=false, polling=false, revision=0, owner='';
 
  function updateButton(){
-  const {peer,group}=identity();
+  const {peer,group,recording}=identity();
   el('callButton').hidden=!peer||group||!supported();
-  el('callButton').disabled=busy||!!current;
+  el('callButton').disabled=busy||!!current||recording;
  }
  function show(title,message,incoming=false){
   el('callTitle').textContent=title;
@@ -42,34 +66,10 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   status(error.message);
   if(error.microphone&&window.unicornOpenBrowser)el('callBrowser').hidden=false;
  }
- const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.name);
- async function microphone(stamp){
-  const media=navigator.mediaDevices;
-  try{
-   return await media.getUserMedia({audio:true});
-  }catch(first){
-   let error=first;
-   if(retryableAudio(first)&&stamp===revision){
-    await new Promise(resolve=>setTimeout(resolve,240));
-    if(stamp!==revision)throw new Error('Звонок отменён');
-    try{
-     return await media.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
-    }catch(second){error=second;}
-   }
-   let message='Не удалось включить микрофон. Проверьте настройки устройства и попробуйте снова.';
-   if(['NotAllowedError','SecurityError','PermissionDeniedError'].includes(error?.name))
-    message='Разрешите Unicorn Chat доступ к микрофону в настройках телефона или браузера.';
-   else if(['NotFoundError','DevicesNotFoundError'].includes(error?.name))
-    message='Микрофон не найден. Подключите микрофон и попробуйте снова.';
-   else if(retryableAudio(error))
-    message='Микрофон не запускается. Закройте другие звонки или диктофон, проверьте доступ к микрофону и попробуйте снова.';
-   throw Object.assign(new Error(message),{microphone:true});
-  }
- }
  async function prepare(stamp){
   await window.unicornNativeAudio?.(true);
   if(stamp!==revision)throw new Error('Звонок отменён');
-  const input=await microphone(stamp);
+  const input=await captureUnicornMicrophone(()=>stamp===revision);
   if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error('Звонок отменён');}
   stream=input;
   const config=await api('call-config');
@@ -110,7 +110,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   return JSON.parse(await secureChat.decrypt(signal,account,peer,sender,await getDevice()));
  }
  async function start(){
-  if(!supported()||busy||current)return;
+  if(!supported()||busy||current||identity().recording)return;
   const {account,peer,label,group}=identity();
   if(!account||!peer||group)return;
   busy=true;owner=account;
@@ -131,6 +131,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
  }
  async function accept(){
   if(!current||busy||current.callee!==owner)return;
+  if(identity().recording){status('Завершите запись голосового сообщения.');return;}
   const incoming=current, account=owner, stamp=revision;
   busy=true;show('Звонок от '+(incoming.callerNick||incoming.caller),'Подключаем микрофон…');
   try{
@@ -199,5 +200,5 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   reset();
  });
  setInterval(poll,1300);
- return {reset,updateButton,end};
+ return {reset,updateButton,end,inUse:()=>busy||!!current};
 };

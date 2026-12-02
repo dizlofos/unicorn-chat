@@ -91,8 +91,8 @@ async function encryptFor(payload,account,target){
  if(me!==account)throw new Error('Аккаунт изменился');
  return secureChat.encrypt(payload,account,target,key,participants);
 }
-async function sendAttachment(file,kind,target,account){
- const packed=await secureChat.packFile(file);
+async function sendAttachment(file,kind,target,account,metadata={}){
+ const packed=await secureChat.packFile(file,metadata);
  const envelope=await encryptFor(packed,account,target);
  if(me!==account)throw new Error('Аккаунт изменился');
  await api(route('upload',target)+'&kind='+kind,new File([envelope],'attachment.enc'));
@@ -415,20 +415,29 @@ function canForward(entry){
  const message=entry.message;
  return !!(entry.value()||message.encryptedAttachment||message.filename||message.sticker);
 }
+function renderForwardPreview(){
+ $('forwardPreview').replaceChildren(...forwardEntries.map(entry=>{
+  const card=document.createElement('div'), label=document.createElement('small');
+  label.textContent=entry.value()?.forwarded||entry.display;
+  card.append(label,document.createTextNode(entry.preview().slice(0,160)));
+  return card;
+ }));
+}
 function openForward(entries){
  const targets=contacts;
  const select=forwardForm.elements.target;
  select.replaceChildren(new Option('Выберите диалог',''),...targets.map(person=>new Option(accountName(person),person.name)));
- forwardEntries=entries.sort((a,b)=>a.message.id-b.message.id);
+ forwardEntries=entries.slice().sort((a,b)=>a.message.id-b.message.id);
+ $('includeForwardAuthor').checked=true;renderForwardPreview();
  $('forwardError').textContent=targets.length?'':'Добавьте ещё один диалог, чтобы переслать сообщение.';
  forwardDialog.showModal();
 }
-async function forwardMessage(entry,destination){
+async function forwardMessage(entry,destination,withAuthor){
  const {message,account,target,display}=entry;
  if(account!==me)throw new Error('Аккаунт изменился');
  const value=entry.value();
  if(value){
-  const payload=JSON.stringify({format:'unicorn-reply-v1',text:value.text,forwarded:value.forwarded||display});
+  const payload=withAuthor?JSON.stringify({format:'unicorn-reply-v1',text:value.text,forwarded:value.forwarded||display}):value.text;
   const text=await encryptFor(payload,account,destination);
   if(account!==me)throw new Error('Аккаунт изменился');
   await api(route('send',destination),{text});
@@ -445,7 +454,7 @@ async function forwardMessage(entry,destination){
   file=new File([blob],message.filename||'sticker',{type:blob.type});
  }
  if(account!==me)throw new Error('Аккаунт изменился');
- await sendAttachment(file,kind,destination,account);
+ await sendAttachment(file,kind,destination,account,{forwarded:withAuthor?(file.forwarded||display):null,duration:file.duration});
 }
 $('cancelForward').onclick=()=>forwardDialog.close();
 forwardDialog.addEventListener('cancel',event=>{
@@ -458,12 +467,13 @@ forwardForm.onsubmit=async event=>{
  $('forwardError').textContent='';
  $('sendForward').disabled=$('cancelForward').disabled=true;
  forwardForm.elements.target.disabled=true;
- const queue=forwardEntries;
+ const queue=forwardEntries,withAuthor=$('includeForwardAuthor').checked;
+ $('includeForwardAuthor').disabled=true;
  try{
   while(queue.length&&forwardDialog.open&&queue===forwardEntries){
    const entry=queue[0];
-   await forwardMessage(entry,destination);
-   queue.shift();
+   await forwardMessage(entry,destination,withAuthor);
+   queue.shift();renderForwardPreview();
   }
   if(queue!==forwardEntries||!forwardDialog.open)return;
   forwardDialog.close();clearSelection();choose(destination);refresh();
@@ -471,10 +481,46 @@ forwardForm.onsubmit=async event=>{
   if(queue===forwardEntries)$('forwardError').textContent=error.message;
  }finally{
   $('sendForward').disabled=$('cancelForward').disabled=false;
-  forwardForm.elements.target.disabled=false;
+  forwardForm.elements.target.disabled=false;$('includeForwardAuthor').disabled=false;
  }
 };
 
+const voicePlayers=new Map();
+function clearVoicePlayers(keep=new Set()){
+ for(const [id,item] of voicePlayers){
+  if(keep.has(id))continue;
+  item.audio.pause();
+  if(item.url)URL.revokeObjectURL(item.url);
+  voicePlayers.delete(id);
+ }
+}
+function attachmentAuthor(container,file){
+ if(!file.forwarded)return;
+ const existing=container.querySelector('.forward-label');
+ if(existing)return;
+ const label=document.createElement('div');label.className='forward-label';
+ label.textContent='Переслано от '+file.forwarded;container.prepend(label);
+}
+function voicePlayer(message,account,target){
+ if(voicePlayers.has(message.id))return voicePlayers.get(message.id).node;
+ const node=document.createElement('div');node.className='voice-message';
+ const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.hidden=true;
+ const play=actionButton('Прослушать голосовое',async()=>{
+  play.disabled=true;
+  try{
+   const file=await openAttachment(message,account,target);
+   if(voicePlayers.get(message.id)!==item)return;
+   if(!file.type.startsWith('audio/'))throw new Error('Формат записи не поддерживается');
+   attachmentAuthor(node,file);
+   item.url=URL.createObjectURL(file);audio.src=item.url;audio.hidden=false;play.hidden=true;
+   audio.play().catch(()=>{});
+  }catch(error){status(error.message);}
+  finally{play.disabled=false;}
+ });
+ play.className='alt';node.append(play,audio);
+ const item={node,audio,url:null};voicePlayers.set(message.id,item);
+ return node;
+}
 function render(data){
  const key=JSON.stringify(data);
  if(key===rendered)return;
@@ -484,6 +530,7 @@ function render(data){
  closeMessageMenu();
  renderMessageToolbar(data);
  const present=new Set(data.messages.map(message=>message.id));
+ clearVoicePlayers(present);
  for(const id of selection)if(!present.has(id))selection.delete(id);
  syncSelection();
  let lastDay='';
@@ -500,19 +547,21 @@ function render(data){
   bubble.classList.toggle('message-chosen',selection.has(message.id));
   const account=me,target=peer, display=message.senderNick||message.sender;
   let editable=message.body&&!message.body.startsWith('uc2:')?{text:message.body,reply:null}:null;
-  let preview=message.body||message.filename||(message.sticker||message.encryptedAttachment==='sticker'?'Стикер':'Вложение');
+  let preview=message.body||message.filename||(message.encryptedAttachment==='voice'?'Голосовое сообщение':message.sticker||message.encryptedAttachment==='sticker'?'Стикер':'Вложение');
   if(message.encryptedAttachment){
-   if(message.encryptedAttachment==='sticker'){
+   if(message.encryptedAttachment==='voice'){
+    bubble.append(voicePlayer(message,account,target));
+   }else if(message.encryptedAttachment==='sticker'){
     const image=document.createElement('img');image.className='sticker-message';image.alt='Зашифрованный стикер';bubble.append(image);
     openAttachment(message,account,target).then(file=>{
      if(!file.type.startsWith('image/'))throw new Error('Недопустимый стикер');
      const url=URL.createObjectURL(file);
      image.onload=image.onerror=()=>URL.revokeObjectURL(url);
-     image.src=url;
+     image.src=url;attachmentAuthor(bubble,file);
     }).catch(()=>{image.alt='Стикер недоступен на этом устройстве';});
    }else{
     const button=document.createElement('button');button.className='alt';button.textContent='🔒 Скачать вложение';
-    button.onclick=()=>act(async()=>{await downloadFile(await openAttachment(message,account,target));});
+    button.onclick=()=>act(async()=>{const file=await openAttachment(message,account,target);attachmentAuthor(bubble,file);await downloadFile(file);});
     bubble.append(button);
    }
   }else if(message.sticker){
@@ -649,7 +698,7 @@ function choose(name){
  generation++;peer=name;rendered='';latestShown=0;
  resetMessageActions();
  $('workspace').classList.toggle('selected',!!name);
- $('messages').replaceChildren();games.render(null);
+ clearVoicePlayers();voiceNotes.close();emojiPicker.close();$('messages').replaceChildren();games.render(null);
  $('compose').hidden=!name;$('start').disabled=!name;
  const saved=drafts.get(name);
  draft.value=saved?.text||'';setReply(saved?.reply||null);
@@ -860,7 +909,7 @@ async function inbox(account,stamp){
   if(latest.body.startsWith('uc2:')){
    try{content=readText(await secureChat.decrypt(latest.body,account,target,sender,await getDevice())).text.slice(0,120);if(/^stick:[a-f0-9]{32}$/.test(content))content='Стикерпак';}
    catch{content='Зашифрованное сообщение';}
-  }else content=latest.body||latest.filename||(latest.sticker||latest.encryptedAttachment==='sticker'?'Стикер':'Вложение');
+  }else content=latest.body||latest.filename||(latest.encryptedAttachment==='voice'?'Голосовое сообщение':latest.sticker||latest.encryptedAttachment==='sticker'?'Стикер':'Вложение');
  }
  if(stamp!==generation||account!==me)return;
  if(peer!==target||document.hidden){
@@ -1066,9 +1115,16 @@ const games=createUnicornGames({
 });
 const voice=createUnicornCalls({
  api, encryptFor, getDevice,
- identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup}),
+ identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes.inUse()}),
  status,
 });
+const emojiPicker=createUnicornEmojiPicker({draft});
+const voiceNotes=createVoiceNotes({
+ identity:()=>({account:me,peer}),canRecord:()=>!voice.inUse(),status,
+ send:async(file,target,account,metadata)=>{await sendAttachment(file,'voice',target,account,metadata);refresh();},
+ onChange:()=>voice.updateButton(),
+});
+voiceNotes.update();
 refresh();
 setInterval(refresh,1500);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});

@@ -173,3 +173,5 @@ dialog form button { margin-top:5px }
 #forwardTarget { display:block; width:100%; margin-top:5px }
 #forwardError:empty { display:none }
 .clipboard-helper { position:fixed; left:-10000px; top:0 }
+.emoji-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(38px,1fr));gap:4px;margin-bottom:10px}.emoji-grid button{padding:5px;font-size:1.28rem}.compose-tool{padding:6px;min-width:32px}.forward-preview{display:grid;gap:4px;max-height:28dvh;overflow:auto;margin:8px 0}.forward-preview div{background:var(--panel-soft);padding:5px 8px;border-radius:8px;overflow-wrap:anywhere}.forward-preview small{display:block}.forward-option{display:flex;align-items:center;gap:6px}.voice-message audio,#voiceNotePreview{width:min(270px,100%);height:44px}.voice-message{min-width:min(195px,68vw)}.voice-message .alt{padding:5px 8px}
+@media(max-width:680px){.compose .compose-tool{padding:5px}.compose textarea{min-width:72px}}

@@ -185,6 +185,7 @@ const publicFiles=new Map([
   ['/sw.js', ['sw.js','text/javascript; charset=utf-8']],
   ['/secure-chat.js', ['secure-chat.js','text/javascript; charset=utf-8']],
   ['/calls.js', ['calls.js','text/javascript; charset=utf-8']],
+  ['/voice-notes.js', ['voice-notes.js','text/javascript; charset=utf-8']],
   ['/chat.css', ['chat.css','text/css; charset=utf-8']],
   ['/extras.js', ['extras.js','text/javascript; charset=utf-8']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
@@ -214,7 +215,7 @@ function pair(me,peer){
 http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
   const token=readCookie(req,'session'), device=readCookie(req,'device');
   const me=token&&db.prepare('SELECT name FROM sessions WHERE token=? AND expires>?').get(token,Date.now())?.name;
@@ -684,8 +685,8 @@ http.createServer(async(req,res)=>{
     if(post&&p==='/api/upload'){
       touchPresence.run(me,Date.now());
       const kind=url.searchParams.get('kind');
-      if(kind!=='file'&&kind!=='sticker')fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
-      const file=await body(req,kind==='sticker'?1024*1024:16*1024*1024);
+      if(!['file','sticker','voice'].includes(kind))fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
+      const file=await body(req,kind==='sticker'?1024*1024:kind==='voice'?7*1024*1024:16*1024*1024);
       const encoded=file.toString('utf8');
       if(!validEnvelope(encoded,file.length))fail(400,'Некорректное зашифрованное вложение');
       const ids=group?envelopeKeys(encoded):null;

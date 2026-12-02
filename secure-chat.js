@@ -102,17 +102,21 @@ window.secureChat=(()=>{
   }));
  }
  async function decrypt(...args){return decode.decode(await decryptBytes(...args));}
- async function packFile(file){
-  const header=encode.encode(JSON.stringify({name:file.name,type:file.type})+'\n');
+ async function packFile(file,metadata={}){
+  const header=encode.encode(JSON.stringify({name:file.name,type:file.type,forwarded:metadata.forwarded,duration:metadata.duration})+'\n');
   const data=new Uint8Array(await file.arrayBuffer()), packed=new Uint8Array(header.length+data.length);
   packed.set(header);packed.set(data,header.length);return packed;
  }
  async function unpackFile(...args){
   const data=await decryptBytes(...args), split=data.indexOf(10);
   if(split<0||split>4096)throw new Error('Вложение повреждено');
-  const {name,type}=JSON.parse(decode.decode(data.subarray(0,split)));
-  const safeType=['image/jpeg','image/webp','image/png'].includes(type)?type:'application/octet-stream';
-  return new File([data.subarray(split+1)],typeof name==='string'&&name?name:'UnicornChat', {type:safeType});
+  const {name,type,forwarded,duration}=JSON.parse(decode.decode(data.subarray(0,split)));
+  const baseType=typeof type==='string'?type.split(';')[0]:'';
+  const safeType=['image/jpeg','image/webp','image/png','audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/aac'].includes(baseType)
+   ?baseType:'application/octet-stream';
+  const file=new File([data.subarray(split+1)],typeof name==='string'&&name?name:'UnicornChat',{type:safeType});
+  return Object.assign(file,{forwarded:typeof forwarded==='string'?forwarded.slice(0,60):null,
+   duration:Number.isFinite(duration)&&duration>=0&&duration<=180?duration:null});
  }
  return {device,encrypt,decrypt,packFile,unpackFile,shareKeys};
 })();
