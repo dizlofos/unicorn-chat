@@ -739,7 +739,8 @@ http.createServer(async(req,res)=>{
           db.prepare('DELETE FROM group_key_sets WHERE message=?').run(value);
           if(edit){
             db.prepare('UPDATE messages SET body=? WHERE id=?').run(text,value);
-            db.prepare('INSERT OR REPLACE INTO message_edits VALUES(?,?)').run(value,Date.now());
+            const previous=db.prepare('SELECT edited FROM message_edits WHERE message=?').get(value)?.edited||0;
+            db.prepare('INSERT OR REPLACE INTO message_edits VALUES(?,?)').run(value,Math.max(Date.now(),previous+1));
             if(keys)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(value,JSON.stringify(keys));
           }else{
             for(const table of ['message_edits','encrypted_attachments','sticker_messages','message_pins','message_reactions'])

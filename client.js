@@ -563,12 +563,29 @@ function render(data){
    bubble.append(list);
   }
   bubble.append(tools);
+  let hold=null, startX=0,startY=0,held=false;
+  const cancelHold=()=>{clearTimeout(hold);hold=null;};
+  bubble.addEventListener('pointerdown',event=>{
+   held=false;
+   if(event.pointerType!=='touch'||event.target.closest('button,a,input'))return;
+   startX=event.clientX;startY=event.clientY;
+   hold=setTimeout(()=>{
+    held=true;
+    if(bubble.isConnected)showMessageMenu(entry,bubble,{left:startX,bottom:startY});
+   },480);
+  });
+  bubble.addEventListener('pointermove',event=>{
+   if(Math.hypot(event.clientX-startX,event.clientY-startY)>10)cancelHold();
+  });
+  for(const name of ['pointerup','pointercancel','pointerleave'])bubble.addEventListener(name,cancelHold);
   bubble.addEventListener('contextmenu',event=>{
+   cancelHold();
    if(event.target.closest('a'))return;
    event.preventDefault();
    showMessageMenu(entry,bubble,{left:event.clientX,bottom:event.clientY});
   });
   bubble.addEventListener('click',event=>{
+   if(held){held=false;return;}
    if(event.target.closest('button,a')||getSelection()?.toString())return;
    if(selection.size)toggleSelection(entry,bubble);
    else showMessageMenu(entry,bubble,{left:event.clientX,bottom:event.clientY});
