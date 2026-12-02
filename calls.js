@@ -37,8 +37,32 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    catch(error){if(!silent&&error.status!==404)status(error.message);}
   }
  }
+ const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.name);
+ async function microphone(stamp){
+  const media=navigator.mediaDevices;
+  try{
+   return await media.getUserMedia({audio:true});
+  }catch(first){
+   let error=first;
+   if(retryableAudio(first)&&stamp===revision){
+    await new Promise(resolve=>setTimeout(resolve,240));
+    if(stamp!==revision)throw new Error('Звонок отменён');
+    try{
+     return await media.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    }catch(second){error=second;}
+   }
+   let message='Не удалось включить микрофон. Проверьте настройки устройства и попробуйте снова.';
+   if(['NotAllowedError','SecurityError','PermissionDeniedError'].includes(error?.name))
+    message='Разрешите Unicorn Chat доступ к микрофону в настройках телефона или браузера.';
+   else if(['NotFoundError','DevicesNotFoundError'].includes(error?.name))
+    message='Микрофон не найден. Подключите микрофон и попробуйте снова.';
+   else if(retryableAudio(error))
+    message='Микрофон не запускается. Закройте другие звонки или диктофон, проверьте доступ к микрофону и попробуйте снова.';
+   throw Object.assign(new Error(message),{microphone:true});
+  }
+ }
  async function prepare(stamp){
-  const input=await navigator.mediaDevices.getUserMedia({audio:true});
+  const input=await microphone(stamp);
   if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error('Звонок отменён');}
   stream=input;
   const config=await api('call-config');
@@ -111,7 +135,13 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    const {call}=await api('calls',{action:'accept',id:incoming.id,signal});
    if(stamp!==revision)return;
    current=call;busy=false;show('Звонок с '+(incoming.callerNick||incoming.caller),rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
-  }catch(error){if(stamp===revision){status(error.message);await end(true);}}
+  }catch(error){
+   if(stamp!==revision)return;
+   status(error.message);
+   if(error.microphone){
+    busy=false;show('Звонок от '+(incoming.callerNick||incoming.caller),'Микрофон недоступен. Попробуйте принять снова.',true);
+   }else await end(true);
+  }
  }
  async function poll(){
   const account=identity().account;
