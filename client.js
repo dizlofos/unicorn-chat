@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id);
 const draft=document.querySelector('textarea');
-let me='', peer='', contacts=[], ownAvatar=false, twoFactor=false, version=0;
-let generation=0, rendered='', listKey='', idle=false, configuring=false;
+let me='', peer='', contacts=[], ownAvatar=false, factor="off", mailAvailable=false, version=0;
+let generation=0, rendered='', listKey='', idle=false;
 function status(text=''){ $('error').textContent=text; $('error').hidden=!text; }
 async function api(path, data){
  const opts=data===undefined?{}:data instanceof File?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
@@ -24,14 +24,15 @@ function contactTitle(){
  else title.textContent='Переписка';
 }
 function renderContacts(){
- const key=JSON.stringify([contacts,me,peer,ownAvatar,version]);
+ const query=$('contactSearch').value.trim().toLowerCase();
+ const key=JSON.stringify([contacts,me,peer,ownAvatar,version,query]);
  if(key===listKey)return;
  listKey=key;
  $('noContacts').hidden=contacts.length>0;
  $('selfAvatar').replaceChildren(avatar(me,ownAvatar));
  $('profileAvatar').replaceChildren(avatar(me,ownAvatar));
  $('removeAvatar').disabled=!ownAvatar;
- $('contacts').replaceChildren(...contacts.map(person=>{
+ $('contacts').replaceChildren(...contacts.filter(person=>person.name.toLowerCase().includes(query)).map(person=>{
   const button=document.createElement('button');
   button.className='contact';
   button.setAttribute('aria-pressed',String(peer===person.name));
@@ -77,7 +78,7 @@ async function refresh(){
  try{
   const data=await api('people');
   if(stamp!==generation)return;
-  me=data.me;contacts=data.people;ownAvatar=data.avatar;twoFactor=data.twoFactor;
+  me=data.me;contacts=data.people;ownAvatar=data.avatar;factor=data.factor;mailAvailable=data.mailAvailable;
   $('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('me').textContent=me;
   renderContacts();
   if(peer){
@@ -101,17 +102,25 @@ function choose(name){
  draft.value='';renderContacts();refresh();
 }
 $('back').onclick=()=>choose('');
+$('contactSearch').oninput=renderContacts;
 $('auth').onsubmit=event=>{
  event.preventDefault();
  const form=event.currentTarget;
  act(async()=>{
   try{
    await api(event.submitter?.value||'login',Object.fromEntries(new FormData(form)));
-   form.reset();$('loginCode').hidden=true;
+   form.reset();$('loginCode').hidden=true;$('resendLogin').hidden=true;
   }catch(err){
-   if(err.secondFactor){$('loginCode').hidden=false;form.elements.code.focus();}
+   if(err.secondFactor){$('loginCode').hidden=false;$('resendLogin').hidden=err.secondFactor!=='email';form.elements.code.focus();}
    throw err;
   }
+ });
+};
+$('resendLogin').onclick=()=>{
+ const form=$('auth');
+ const data=Object.fromEntries(new FormData(form));data.code='';
+ act(async()=>{
+  try{await api('login',data);}catch(err){if(!err.secondFactor)throw err;status(err.message);}
  });
 };
 $('logout').onclick=()=>act(async()=>{await api('logout',{});choose('');});
@@ -133,23 +142,26 @@ function settingsStatus(text=''){
  $('settingsStatus').textContent=text;$('settingsStatus').hidden=!text;
 }
 function showSecurity(){
- $('factorState').textContent=twoFactor?'Защита включена':'Защита выключена';
- $('setupInfo').hidden=!configuring;
- $('securityCode').hidden=!twoFactor&&!configuring;
- $('securityAction').textContent=twoFactor?'Отключить':configuring?'Подтвердить':'Получить ключ';
+ const enabled=factor==='email';
+ $('factorState').textContent=enabled?'Вход подтверждается по почте':factor==='legacy'?'Подключите почту для перехода со старого способа защиты':'Защита выключена';
+ $('emailAddress').hidden=enabled;
+ security.elements.address.required=!enabled;
+ $('legacyCode').hidden=factor!=='legacy';
+ security.elements.legacyCode.required=factor==='legacy';
+ $('securityAction').textContent=enabled?'Отключить защиту':'Включить защиту';
+ $('sendSecurityCode').disabled=!mailAvailable;
+ $('securityAction').disabled=!mailAvailable;
 }
 async function settingsAction(fn){
  settingsStatus();
  try{await fn();}catch(err){settingsStatus(err.message);}
 }
 $('settings').onclick=()=>{
- configuring=false;security.reset();security.hidden=false;
- $('recoveryPanel').hidden=true;settingsStatus();showSecurity();dialog.showModal();
+ security.reset();settingsStatus(mailAvailable?'':'Отправка кодов по почте ещё не настроена на сервере');
+ showSecurity();dialog.showModal();
 };
 $('closeSettings').onclick=()=>dialog.close();
-dialog.onclose=()=>{
- security.reset();$('setupKey').textContent='';$('recovery').textContent='';
-};
+dialog.onclose=()=>security.reset();
 $('avatarFile').onchange=event=>{
  const file=event.target.files[0];event.target.value='';
  if(!file)return;
@@ -159,20 +171,21 @@ $('avatarFile').onchange=event=>{
 $('removeAvatar').onclick=()=>settingsAction(async()=>{
  await api('avatar',new File([],'empty'));ownAvatar=false;version++;renderContacts();
 });
+$('sendSecurityCode').onclick=()=>{
+ if(!security.elements.password.reportValidity()||!security.elements.address.reportValidity())return;
+ settingsAction(async()=>{
+  await api('security',{...Object.fromEntries(new FormData(security)),action:factor==='email'?'send-disable':'send-enable'});
+  settingsStatus('Код отправлен. Проверьте почту и папку «Спам».');
+  security.elements.code.focus();
+ });
+};
 security.onsubmit=event=>{
  event.preventDefault();
  settingsAction(async()=>{
-  const action=twoFactor?'disable':configuring?'enable':'setup';
-  const data=await api('security',{...Object.fromEntries(new FormData(security)),action});
-  if(data.key){
-   configuring=true;$('setupKey').textContent=data.key;
-  }else{
-   configuring=false;twoFactor=action==='enable';security.reset();$('setupKey').textContent='';
-   if(data.recovery){
-    $('recovery').textContent=data.recovery.join('\n');$('recoveryPanel').hidden=false;security.hidden=true;
-   }
-  }
-  showSecurity();
+  const action=factor==='email'?'disable':'enable';
+  await api('security',{...Object.fromEntries(new FormData(security)),action});
+  factor=action==='enable'?'email':'off';security.reset();showSecurity();
+  settingsStatus(action==='enable'?'Защита по почте включена.':'Защита по почте отключена.');
  });
 };
 refresh();

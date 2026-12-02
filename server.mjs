@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
-import {randomBytes,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
+import {randomBytes,randomInt,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
 import {readFileSync,mkdirSync} from 'node:fs';
 
 const dir=process.env.DATA_DIR||'data';
@@ -12,14 +12,47 @@ CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT,expires INT
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, filename TEXT, file BLOB, created INTEGER);
 CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY,a TEXT,b TEXT,board TEXT,turn TEXT,result TEXT);`);
 db.exec(`CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, avatar BLOB, mime TEXT, secret TEXT, pending TEXT, last_step INTEGER, recovery TEXT);`);
-const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-function base32(bytes){
-  let bits=0,value=0,out='';
-  for(const byte of bytes){
-    value=(value<<8)|byte;bits+=8;
-    while(bits>=5){bits-=5;out+=alphabet[(value>>>bits)&31];}
+db.exec(`CREATE TABLE IF NOT EXISTS email_factors(name TEXT PRIMARY KEY, address TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS email_codes(name TEXT, purpose TEXT, address TEXT, hash TEXT,
+  expires INTEGER, sent INTEGER, attempts INTEGER, PRIMARY KEY(name,purpose));`);
+const mailKey=process.env.RESEND_API_KEY;
+const mailFrom=process.env.MAIL_FROM;
+const mailAvailable=!!(mailKey&&mailFrom);
+const codeKey=randomBytes(32);
+const codeHash=(name,purpose,address,code)=>createHmac('sha256',codeKey)
+  .update(JSON.stringify([name,purpose,address,code])).digest('hex');
+const emailFactor=name=>db.prepare('SELECT address FROM email_factors WHERE name=?').get(name)?.address;
+const emailChallenge=(name,purpose)=>db.prepare('SELECT * FROM email_codes WHERE name=? AND purpose=?').get(name,purpose);
+async function sendCode(name,purpose,address){
+  if(!mailAvailable)fail(503,'На сервере ещё не настроена отправка почты');
+  const now=Date.now(), previous=emailChallenge(name,purpose);
+  if(previous&&now-previous.sent<60000){
+    if(previous.address===address&&previous.expires>now&&previous.attempts<5)return;
+    fail(429,'Подождите минуту перед повторной отправкой');
   }
-  return out;
+  const code=String(randomInt(1000000)).padStart(6,'0');
+  const hash=codeHash(name,purpose,address,code);
+  db.prepare('INSERT OR REPLACE INTO email_codes VALUES(?,?,?,?,?,?,0)').run(name,purpose,address,hash,now+600000,now);
+  try{
+    const response=await fetch('https://api.resend.com/emails',{
+      method:'POST',signal:AbortSignal.timeout(10000),
+      headers:{Authorization:'Bearer '+mailKey,'Content-Type':'application/json'},
+      body:JSON.stringify({from:mailFrom,to:[address],subject:'Код Unicorn Chat',text:'Ваш код: '+code+'\nДействует 10 минут. Никому его не сообщайте.'}),
+    });
+    if(!response.ok)throw new Error('Mail service HTTP '+response.status);
+  }catch(err){
+    db.prepare('DELETE FROM email_codes WHERE name=? AND purpose=? AND hash=?').run(name,purpose,hash);
+    console.error('Email delivery failed:',err.message);
+    fail(503,'Не удалось отправить письмо. Попробуйте позже');
+  }
+}
+function verifyEmailCode(name,purpose,address,code){
+  const row=emailChallenge(name,purpose);
+  if(!row||row.address!==address||row.expires<=Date.now()||row.attempts>=5)return false;
+  db.prepare('UPDATE email_codes SET attempts=attempts+1 WHERE name=? AND purpose=?').run(name,purpose);
+  if(typeof code!=='string'||!/^\d{6}$/.test(code)||!timingSafeEqual(Buffer.from(row.hash),Buffer.from(codeHash(name,purpose,address,code))))return false;
+  db.prepare('DELETE FROM email_codes WHERE name=? AND purpose=?').run(name,purpose);
+  return true;
 }
 function otpStep(secret,code){
   if(typeof code!=='string'||!/^\d{6}$/.test(code))return null;
@@ -101,9 +134,17 @@ http.createServer(async(req,res)=>{
         if(user)fail(409,'Это имя уже занято');
         db.prepare('INSERT INTO users VALUES(?,?,?)').run(name,salt,hash);
       }else if(!user||!timingSafeEqual(hash,user.hash))fail(401,'Неверное имя или пароль');
-      const settings=profile(name);
-      if(settings?.secret&&!secondFactor(name,settings,code))
-        return reply({error:code?'Неверный или уже использованный код':'Введите код из приложения или резервный код',secondFactor:true},401);
+      const email=emailFactor(name), settings=profile(name);
+      if(email){
+        if(!code){
+          await sendCode(name,'login',email);
+          return reply({error:'Введите шестизначный код из письма',secondFactor:'email'},401);
+        }
+        if(!verifyEmailCode(name,'login',email,code))
+          return reply({error:'Код неверный или истёк. Запросите новый при необходимости.',secondFactor:'email'},401);
+      }else if(settings?.secret&&!secondFactor(name,settings,code)){
+        return reply({error:code?'Неверный или уже использованный код':'Введите код из приложения или резервный код',secondFactor:'legacy'},401);
+      }
       const token=randomBytes(32).toString('hex');
       db.prepare('DELETE FROM sessions WHERE expires<?').run(now);
       db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(token,name,now+604800000);
@@ -122,7 +163,7 @@ http.createServer(async(req,res)=>{
         (SELECT MAX(m.id) FROM messages m WHERE (m.sender=u.name AND m.recipient=?) OR (m.sender=? AND m.recipient=u.name)) AS latest
         FROM users u LEFT JOIN profiles p ON p.name=u.name WHERE u.name<>? ORDER BY latest DESC, u.name`).all(me,me,me);
       const mine=profile(me);
-      return reply({me,people,avatar:!!mine?.avatar,twoFactor:!!mine?.secret});
+      return reply({me,people,avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
     }
     if(!post&&p==='/api/avatar'){
       const image=db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(url.searchParams.get('name'));
@@ -136,27 +177,34 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(post&&p==='/api/security'){
-      const {action,password,code}=await json(req);
+      const {action,password,code,legacyCode,address}=await json(req);
       const user=db.prepare('SELECT salt,hash FROM users WHERE name=?').get(me);
       if(typeof password!=='string'||password.length>128||!timingSafeEqual(scryptSync(password,user.salt,64),user.hash))fail(403,'Неверный пароль');
-      const settings=profile(me);
-      if(action==='setup'&&!settings?.secret){
-        const key=randomBytes(20);
-        db.prepare(`INSERT INTO profiles(name,pending) VALUES(?,?) ON CONFLICT(name)
-          DO UPDATE SET pending=excluded.pending`).run(me,key.toString('hex'));
-        return reply({key:base32(key)});
+      const settings=profile(me), email=emailFactor(me);
+      if((action==='send-enable'||action==='enable')&&!email){
+        const target=typeof address==='string'?address.trim().toLowerCase():'';
+        if(target.length>254||!/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(target))fail(400,'Введите корректный email');
+        if(action==='send-enable'){
+          await sendCode(me,'enable',target);return reply({});
+        }
+        db.exec('BEGIN');
+        try{
+          if(!verifyEmailCode(me,'enable',target,code)){
+            db.exec('COMMIT');
+            fail(400,'Код из письма неверный или истёк');
+          }
+          if(settings?.secret&&!secondFactor(me,settings,legacyCode))fail(400,'Введите действующий код прежней защиты');
+          db.prepare('INSERT INTO email_factors VALUES(?,?)').run(me,target);
+          db.prepare('UPDATE profiles SET secret=NULL,pending=NULL,last_step=NULL,recovery=NULL WHERE name=?').run(me);
+          db.exec('COMMIT');
+        }catch(error){if(db.isTransaction)db.exec('ROLLBACK');throw error;}
+        return reply({});
       }
-      if(action==='enable'&&!settings?.secret&&settings?.pending){
-        const step=otpStep(settings.pending,code);
-        if(step===null)fail(400,'Код из приложения не совпадает');
-        const recovery=Array.from({length:8},()=>randomBytes(10).toString('hex'));
-        db.prepare('UPDATE profiles SET secret=pending,pending=NULL,last_step=?,recovery=? WHERE name=?')
-          .run(step,JSON.stringify(recovery.map(digest)),me);
-        return reply({recovery});
-      }
-      if(action==='disable'&&settings?.secret){
-        if(!secondFactor(me,settings,code))fail(400,'Неверный или уже использованный код');
-        db.prepare('UPDATE profiles SET secret=NULL,pending=NULL,last_step=NULL,recovery=NULL WHERE name=?').run(me);
+      if(email&&(action==='send-disable'||action==='disable')){
+        if(action==='send-disable'){await sendCode(me,'disable',email);return reply({});}
+        if(!verifyEmailCode(me,'disable',email,code))fail(400,'Код из письма неверный или истёк');
+        db.prepare('DELETE FROM email_factors WHERE name=?').run(me);
+        db.prepare('DELETE FROM email_codes WHERE name=?').run(me);
         return reply({});
       }
       fail(409,'Обновите настройки и попробуйте снова');
