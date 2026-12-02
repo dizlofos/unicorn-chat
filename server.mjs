@@ -15,6 +15,20 @@ db.exec(`CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, avatar BLOB,
 db.exec(`CREATE TABLE IF NOT EXISTS email_factors(name TEXT PRIMARY KEY, address TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS email_codes(name TEXT, purpose TEXT, address TEXT, hash TEXT,
   expires INTEGER, sent INTEGER, attempts INTEGER, PRIMARY KEY(name,purpose));`);
+db.exec(`CREATE TABLE IF NOT EXISTS device_sessions(device TEXT, token TEXT UNIQUE, PRIMARY KEY(device,token));
+CREATE TABLE IF NOT EXISTS groups_chat(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, owner TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS group_members(room TEXT, name TEXT, PRIMARY KEY(room,name));
+CREATE TABLE IF NOT EXISTS device_keys(id TEXT PRIMARY KEY, name TEXT, public_key TEXT);
+CREATE INDEX IF NOT EXISTS public_keys_account ON device_keys(name);
+CREATE TABLE IF NOT EXISTS stickers(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, image BLOB, mime TEXT);
+CREATE TABLE IF NOT EXISTS sticker_messages(message INTEGER PRIMARY KEY, mime TEXT);
+CREATE TABLE IF NOT EXISTS encrypted_attachments(message INTEGER PRIMARY KEY, kind TEXT);
+CREATE INDEX IF NOT EXISTS message_inbox ON messages(recipient,id);`);
+const secure=process.env.SECURE_COOKIE==='1'?'; Secure':'';
+const cookie=(key,value,age=604800)=>key+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure;
+const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|; )'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
+const deviceAccounts=device=>db.prepare(`SELECT DISTINCT s.name FROM device_sessions d JOIN sessions s ON s.token=d.token
+ WHERE d.device=? AND s.expires>? ORDER BY s.name`).all(device,Date.now()).map(row=>row.name);
 const mailKey=process.env.RESEND_API_KEY;
 const mailFrom=process.env.MAIL_FROM;
 const mailAvailable=!!(mailKey&&mailFrom);
@@ -92,9 +106,12 @@ const publicFiles=new Map([
   ['/client.js', ['client.js','text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest','application/manifest+json']],
   ['/sw.js', ['sw.js','text/javascript; charset=utf-8']],
+  ['/secure-chat.js', ['secure-chat.js','text/javascript; charset=utf-8']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
 ].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
-const maxFile=8*1024*1024;
+function validEnvelope(value,limit){
+  return typeof value==='string'&&value.length>=30&&value.length<=limit&&/^uc2:[A-Za-z0-9_-]+$/.test(value);
+}
 const attempts=new Map();
 const wins=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 function fail(status,message){throw Object.assign(new Error(message),{status});}
@@ -103,15 +120,25 @@ async function body(req,limit){
   for await(const chunk of req){size+=chunk.length;if(size>limit)fail(413,'Файл или сообщение слишком большое');chunks.push(chunk);}
   return Buffer.concat(chunks);
 }
-const json=async req=>JSON.parse(await body(req,16000));
-function pair(db,me,peer){
+const json=async (req,limit=16000)=>JSON.parse(await body(req,limit));
+const isGroup=peer=>typeof peer==='string'&&/^#[1-9]\d{0,14}$/.test(peer);
+const member=(room,name)=>db.prepare('SELECT 1 FROM group_members WHERE room=? AND name=?').get(room,name);
+const roomFor=id=>'#'+id;
+const canRead=(message,me)=>message&&(message.sender===me||message.recipient===me||(isGroup(message.recipient)&&member(message.recipient,me)));
+function pair(me,peer){
+  if(isGroup(peer)){
+    if(!member(peer,me))fail(404,'Группа не найдена');
+    return;
+  }
   if(typeof peer!=='string'||peer===me||!db.prepare('SELECT 1 FROM users WHERE name=?').get(peer))fail(404,'Собеседник не найден');
 }
 http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
-  res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
+  const token=readCookie(req,'session'), device=readCookie(req,'device');
+  const me=token&&db.prepare('SELECT name FROM sessions WHERE token=? AND expires>?').get(token,Date.now())?.name;
   const reply=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
   try{
     if((req.method==='GET'||req.method==='HEAD')&&publicFiles.has(p)){
@@ -145,25 +172,76 @@ http.createServer(async(req,res)=>{
       }else if(settings?.secret&&!secondFactor(name,settings,code)){
         return reply({error:code?'Неверный или уже использованный код':'Введите код из приложения или резервный код',secondFactor:'legacy'},401);
       }
-      const token=randomBytes(32).toString('hex');
+      const activeToken=randomBytes(32).toString('hex');
+      const deviceToken=device||randomBytes(32).toString('hex');
       db.prepare('DELETE FROM sessions WHERE expires<?').run(now);
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(token,name,now+604800000);
-      res.setHeader('Set-Cookie','session='+token+'; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800'+(process.env.SECURE_COOKIE==='1'?'; Secure':''));
+      db.prepare('DELETE FROM device_sessions WHERE token NOT IN (SELECT token FROM sessions)').run();
+      if(me)db.prepare('INSERT OR IGNORE INTO device_sessions VALUES(?,?)').run(deviceToken,token);
+      db.prepare(`DELETE FROM sessions WHERE name=? AND token IN
+        (SELECT token FROM device_sessions WHERE device=?)`).run(name,deviceToken);
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(activeToken,name,now+604800000);
+      db.prepare('INSERT INTO device_sessions VALUES(?,?)').run(deviceToken,activeToken);
+      res.setHeader('Set-Cookie',[cookie('session',activeToken),cookie('device',deviceToken)]);
       return reply({name});
     }
-    const token=(req.headers.cookie||'').match(/(?:^|; )session=([a-f0-9]{64})/)?.[1];
-    const me=token&&db.prepare('SELECT name FROM sessions WHERE token=? AND expires>?').get(token,Date.now())?.name;
     if(!me)fail(401,'Войдите в аккаунт');
+    if(!post&&p==='/api/accounts')return reply({accounts:device?deviceAccounts(device):[me]});
+    if(post&&p==='/api/switch'){
+      const {name}=await json(req);
+      const target=device&&typeof name==='string'&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
+        WHERE d.device=? AND s.name=? AND s.expires>?`).get(device,name,Date.now());
+      if(!target)fail(404,'Аккаунт не найден на этом устройстве');
+      res.setHeader('Set-Cookie',cookie('session',target.token));
+      return reply({name});
+    }
     if(post&&p==='/api/logout'){
       db.prepare('DELETE FROM sessions WHERE token=?').run(token);
-      res.setHeader('Set-Cookie','session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');return reply({});
+      db.prepare('DELETE FROM device_sessions WHERE token=?').run(token);
+      const next=device&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
+        WHERE d.device=? AND s.expires>? LIMIT 1`).get(device,Date.now());
+      res.setHeader('Set-Cookie',cookie('session',next?.token||'',next?604800:0));return reply({});
+    }
+    if(post&&p==='/api/device-key'){
+      const {x,y}=await json(req);
+      const coord=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{43}$/.test(value);
+      if(!coord(x)||!coord(y))fail(400,'Недействительный открытый ключ');
+      const id=digest(JSON.stringify([me,x,y])), publicKey=JSON.stringify({crv:'P-256',kty:'EC',x,y});
+      if(!db.prepare('SELECT 1 FROM device_keys WHERE id=?').get(id)){
+        if(db.prepare('SELECT COUNT(*) AS n FROM device_keys WHERE name=?').get(me).n>=8)fail(409,'Достигнут лимит ключей устройств');
+        db.prepare('INSERT INTO device_keys VALUES(?,?,?)').run(id,me,publicKey);
+      }
+      return reply({id});
+    }
+    if(post&&p==='/api/groups'){
+      const {title,members}=await json(req);
+      const label=typeof title==='string'?title.trim():'';
+      if(!label||label.length>60||!Array.isArray(members)||members.length>30)fail(400,'Введите название и выберите до 30 участников');
+      const names=[...new Set(members)];
+      if(!names.length)fail(400,'Выберите хотя бы одного участника');
+      for(const name of names)pair(me,name);
+      if(names.some(isGroup))fail(400,'Выберите пользователей для группы');
+      const count=db.prepare('SELECT COUNT(*) AS n FROM groups_chat WHERE owner=?').get(me).n;
+      if(count>=25)fail(413,'Можно создать до 25 групп');
+      db.exec('BEGIN');
+      let room;
+      try{
+        const result=db.prepare('INSERT INTO groups_chat(title,owner) VALUES(?,?)').run(label,me);
+        room=roomFor(result.lastInsertRowid);
+        const insert=db.prepare('INSERT INTO group_members VALUES(?,?)');
+        for(const name of [me,...names])insert.run(room,name);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({room});
     }
     if(!post&&p==='/api/people'){
       const people=db.prepare(`SELECT u.name, p.avatar IS NOT NULL AS avatar,
         (SELECT MAX(m.id) FROM messages m WHERE (m.sender=u.name AND m.recipient=?) OR (m.sender=? AND m.recipient=u.name)) AS latest
         FROM users u LEFT JOIN profiles p ON p.name=u.name WHERE u.name<>? ORDER BY latest DESC, u.name`).all(me,me,me);
+      const rooms=db.prepare(`SELECT gm.room AS name,g.title,1 AS isGroup,
+        (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest
+        FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id WHERE gm.name=?`).all(me);
       const mine=profile(me);
-      return reply({me,people,avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
+      return reply({me,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
     }
     if(!post&&p==='/api/avatar'){
       const image=db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(url.searchParams.get('name'));
@@ -209,36 +287,93 @@ http.createServer(async(req,res)=>{
       }
       fail(409,'Обновите настройки и попробуйте снова');
     }
+    if(!post&&p==='/api/inbox'){
+      const after=url.searchParams.get('after');
+      const inbox=`m.sender<>? AND (m.recipient=? OR m.recipient IN (SELECT room FROM group_members WHERE name=?))`;
+      if(after===null)return reply({cursor:db.prepare('SELECT COALESCE(MAX(m.id),0) AS id FROM messages m WHERE '+inbox).get(me,me,me).id});
+      const cursor=Number(after);
+      if(!Number.isSafeInteger(cursor)||cursor<0)fail(400,'Некорректный курсор');
+      return reply({messages:db.prepare(`SELECT m.id,m.sender,m.recipient,
+        CASE WHEN m.body LIKE 'uc2:%' THEN m.body ELSE substr(m.body,1,120) END AS body,m.filename,
+        (SELECT kind FROM encrypted_attachments WHERE message=m.id) AS encryptedAttachment,
+        EXISTS(SELECT 1 FROM sticker_messages WHERE message=m.id) AS sticker
+        FROM messages m WHERE ${inbox} AND m.id>? ORDER BY m.id LIMIT 30`).all(me,me,me,cursor)});
+    }
+    if(!post&&p==='/api/stickers'){
+      return reply({stickers:db.prepare('SELECT id FROM stickers WHERE owner=? ORDER BY id DESC').all(me)});
+    }
+    if(post&&p==='/api/stickers'){
+      const file=await body(req,512*1024);
+      if(db.prepare('SELECT COUNT(*) AS n FROM stickers WHERE owner=?').get(me).n>=32)fail(413,'Можно сохранить до 32 стикеров');
+      const mime=avatarType(file);
+      db.prepare('INSERT INTO stickers(owner,image,mime) VALUES(?,?,?)').run(me,file,mime);
+      return reply({});
+    }
+    if(post&&p==='/api/sticker-remove'){
+      const {id}=await json(req);
+      if(!Number.isSafeInteger(id))fail(400,'Некорректный стикер');
+      db.prepare('DELETE FROM stickers WHERE id=? AND owner=?').run(id,me);return reply({});
+    }
+    if(!post&&p==='/api/sticker-image'){
+      const id=Number(url.searchParams.get('id'));
+      const image=url.searchParams.has('message')
+        ?db.prepare(`SELECT m.file AS image, s.mime,m.sender,m.recipient FROM messages m JOIN sticker_messages s ON s.message=m.id
+          WHERE m.id=?`).get(id)
+        :db.prepare('SELECT image,mime FROM stickers WHERE id=? AND owner=?').get(id,me);
+      if(!image||(url.searchParams.has('message')&&!canRead(image,me)))fail(404,'Стикер не найден');
+      res.writeHead(200,{'Content-Type':image.mime});return res.end(image.image);
+    }
+    if(!post&&p.startsWith('/api/encrypted-file/')){
+      const file=db.prepare(`SELECT m.file,m.sender,m.recipient FROM messages m
+        JOIN encrypted_attachments e ON e.message=m.id WHERE m.id=?`).get(Number(p.split('/').pop()));
+      if(!canRead(file,me))fail(404,'Файл не найден');
+      res.writeHead(200,{'Content-Type':'application/octet-stream'});return res.end(file.file);
+    }
     if(!post&&p.startsWith('/api/file/')){
-      const file=db.prepare('SELECT filename,file FROM messages WHERE id=? AND (sender=? OR recipient=?) AND filename IS NOT NULL').get(Number(p.split('/').pop()),me,me);
-      if(!file)fail(404,'Файл не найден');
+      const file=db.prepare('SELECT filename,file,sender,recipient FROM messages WHERE id=? AND filename IS NOT NULL').get(Number(p.split('/').pop()));
+      if(!canRead(file,me))fail(404,'Файл не найден');
       res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.filename)});
       return res.end(file.file);
     }
     const peer=url.searchParams.get('peer');
-    pair(db,me,peer);
+    pair(me,peer);
+    const group=isGroup(peer);
+    if(!post&&p==='/api/keys'){
+      const users=group?db.prepare('SELECT name FROM group_members WHERE room=? ORDER BY name').all(peer).map(row=>row.name):[me,peer];
+      const keys=db.prepare('SELECT id,name,public_key FROM device_keys WHERE name IN ('+users.map(()=>'?').join(',')+') ORDER BY id').all(...users);
+      return reply({users,keys:keys.map(row=>({id:row.id,name:row.name,publicKey:JSON.parse(row.public_key)}))});
+    }
     if(!post&&p==='/api/chat'){
-      const messages=db.prepare('SELECT id,sender,body,filename,created FROM messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 100').all(me,peer,peer,me).reverse();
-      const game=db.prepare('SELECT * FROM games WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1').get(me,peer,peer,me);
+      const fields='SELECT id,sender,body,filename,created,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
+      const order=' ORDER BY id DESC LIMIT 100';
+      const messages=(group?db.prepare(fields+'recipient=?'+order).all(peer)
+        :db.prepare(fields+'(sender=? AND recipient=?) OR (sender=? AND recipient=?)'+order).all(me,peer,peer,me)).reverse();
+      const game=group?null:db.prepare('SELECT * FROM games WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1').get(me,peer,peer,me);
       return reply({messages,game});
     }
-    if(post&&(p==='/api/send'||p==='/api/upload')){
-      let filename=null,file=null,text='';
-      if(p.endsWith('upload')){
-        filename=(url.searchParams.get('name')||'файл').replace(/[\x00-\x1f\x7f]/g,'').slice(0,200).toWellFormed();
-        file=await body(req,maxFile);
-        if(!filename||!file.length)fail(400,'Выберите файл');
-        const used=db.prepare('SELECT COALESCE(SUM(length(file)),0) AS size FROM messages WHERE sender=?').get(me).size;
-        if(used+file.length>128*1024*1024)fail(413,'Хранилище аккаунта заполнено');
-      }else{
-        const data=await json(req);
-        text=typeof data.text==='string'?data.text.trim():'';
-        if(!text||text.length>3000)fail(400,'Введите до 3000 символов');
-      }
-      db.prepare('INSERT INTO messages(sender,recipient,body,filename,file,created) VALUES(?,?,?,?,?,?)').run(me,peer,text,filename,file,Date.now());
+    if(post&&p==='/api/send'){
+      const {text}=await json(req,86000);
+      if(!validEnvelope(text,82000))fail(400,'Обновите клиент. Сообщения отправляются только с шифрованием');
+      db.prepare('INSERT INTO messages(sender,recipient,body,created) VALUES(?,?,?,?)').run(me,peer,text,Date.now());
+      return reply({});
+    }
+    if(post&&p==='/api/upload'){
+      const kind=url.searchParams.get('kind');
+      if(kind!=='file'&&kind!=='sticker')fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
+      const file=await body(req,kind==='sticker'?1024*1024:16*1024*1024);
+      if(!validEnvelope(file.toString('utf8'),file.length))fail(400,'Некорректное зашифрованное вложение');
+      const used=db.prepare('SELECT COALESCE(SUM(length(file)),0) AS size FROM messages WHERE sender=?').get(me).size;
+      if(used+file.length>128*1024*1024)fail(413,'Хранилище аккаунта заполнено');
+      db.exec('BEGIN');
+      try{
+        const result=db.prepare("INSERT INTO messages(sender,recipient,body,file,created) VALUES(?,?,'',?,?)").run(me,peer,file,Date.now());
+        db.prepare('INSERT INTO encrypted_attachments VALUES(?,?)').run(result.lastInsertRowid,kind);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({});
     }
     if(post&&p==='/api/game'){
+      if(group)fail(400,'Игра открывается в личном диалоге');
       const {cell}=await json(req);
       const game=db.prepare('SELECT * FROM games WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1').get(me,peer,peer,me);
       if(cell===null){

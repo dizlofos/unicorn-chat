@@ -9,3 +9,10 @@ self.addEventListener('fetch', event => {
     {headers:{'Content-Type':'text/html; charset=utf-8'}}
   )));
 });
+self.addEventListener('notificationclick',event=>{
+ event.notification.close();
+ event.waitUntil(self.clients.matchAll({type:'window'}).then(windows=>{
+  const chat=windows.find(window=>new URL(window.url).pathname==='/');
+  return chat?chat.focus():self.clients.openWindow('/');
+ }));
+});
