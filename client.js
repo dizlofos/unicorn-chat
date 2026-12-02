@@ -229,9 +229,9 @@ function renderContacts(){
  $('removeAvatar').disabled=!ownAvatar;
  $('contacts').replaceChildren(...shown.sort((a,b)=>Number(pinned.has(b.name))-Number(pinned.has(a.name))).map(person=>{
   const button=document.createElement('button');
-  button.className='contact';
+  button.className='contact'+(person.parent?' subchat':'');
   button.setAttribute('aria-pressed',String(peer===person.name));
-  const name=document.createElement('span');name.className='contact-name';name.textContent=accountName(person);
+  const name=document.createElement('span');name.className='contact-name';name.textContent=(person.parent?'↳ ':'')+accountName(person);
   const details=document.createElement('span');details.className='contact-details';
   if(pinned.has(person.name)){const mark=document.createElement('span');mark.className='pinned';mark.textContent='★';mark.setAttribute('aria-label',t('Закреплён'));details.append(mark);}
   if(person.unread){
@@ -247,6 +247,8 @@ function renderContacts(){
  $('pinDialog').textContent=pinned.has(peer)?'★':'☆';
  $('pinDialog').setAttribute('aria-pressed',String(pinned.has(peer)));
  $('openMedia').hidden=!peer;
+ const group=selectedContact();
+ $('manageGroupTopics').hidden=!group?.isGroup||!(selfProfile?.isOwner||group.owner===me);
  voice.updateButton();
 }
 
@@ -274,7 +276,7 @@ function syncSelection(){
  $('selectionBar').hidden=!selection.size;
  $('selectionCount').textContent=t('Выбрано: ')+selection.size;
  $('forwardSelection').disabled=[...selection.values()].some(entry=>!canForward(entry));
- $('deleteSelection').hidden=[...selection.values()].some(entry=>entry.message.sender!==me);
+ $('deleteSelection').hidden=[...selection.values()].some(entry=>entry.message.sender!==me&&!selfProfile?.isOwner);
 }
 function clearSelection(){
  selection.clear();syncSelection();
@@ -292,10 +294,10 @@ $('deleteSelection').onclick=()=>deleteMessages([...selection.values()]);
 function deleteMessages(entries){
  if(!entries.length||!confirm(entries.length===1?t('Удалить сообщение у всех участников?'):t('Удалить выбранные сообщения у всех участников?')))return;
  const {account,target}=entries[0];
- if(account!==me||target!==peer)return;
+ if(account!==me&&!selfProfile?.isOwner||target!==peer)return;
  act(async()=>{
   await api(route('delete-message',target),{ids:entries.map(entry=>entry.message.id)});
-  if(account===me&&target===peer)clearSelection();
+  if(target===peer)clearSelection();
  });
 }
 function renderMessageToolbar(data){
@@ -354,7 +356,7 @@ function reactTo(entry,emoji){
 }
 function showMessageMenu(entry,bubble,point){
  const {message,account,target,display}=entry;
- if(account!==me||target!==peer)return;
+ if(account!==me&&!(selfProfile?.isOwner&&target.startsWith('#'))||target!==peer)return;
  menuAnchor=bubble;
  const choices=document.createElement('div');choices.className='reaction-choices';
  const extra=document.createElement('div');extra.className='reaction-choices';extra.hidden=true;
@@ -673,6 +675,7 @@ async function refresh(){
   me=data.me;selfProfile=data.self;contacts=data.people;ownAvatar=data.avatar;factor=data.factor;mailAvailable=data.mailAvailable;
   $('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('me').textContent=myNick();
   if(!$('doNotDisturb').disabled)$('doNotDisturb').checked=!!selfProfile.dnd;
+  $('ownerBadge').hidden=!selfProfile.isOwner;
   renderContacts();
   if($('profileDialog').open&&profilePresence){
    const profileAccount=profilePresence.name;
@@ -1136,6 +1139,46 @@ $('sharePackForm').onsubmit=event=>{
 $('stickerFile').onchange=event=>{
  const file=event.target.files[0], pack=$('managePack').value;event.target.value='';
  if(file&&pack)stickerAction('stickStatus',async()=>{await api('stickers?pack='+encodeURIComponent(pack),file);await loadStickers(true);});
+};
+
+const topicDialog=$('topicDialog'), topicForm=$('topicForm');
+function topicRoot(person=selectedContact()){return person?.parent||person?.name||'';}
+function renderTopics(){
+ const selected=selectedContact(), root=topicRoot(selected), isParent=selected?.name===root;
+ $('topicParentTitle').textContent=accountName(contacts.find(item=>item.name===root)||selected);
+ $('newTopicForm').hidden=!isParent;
+ $('deleteCurrentTopic').hidden=isParent||!selected?.parent;
+ $('topicList').replaceChildren(...contacts.filter(item=>item.parent===root).map(topic=>{
+  const row=document.createElement('div');row.className='topic-row';
+  const open=actionButton(topic.title,()=>{topicDialog.close();choose(topic.name);});
+  row.append(open);
+  if(isParent){
+   const remove=actionButton('Удалить',()=>act(async()=>{
+    if(!confirm('Удалить подчат и всю его историю?'))return;
+    await api(route('group-topic-delete',topic.name),{});
+    contacts=contacts.filter(item=>item.name!==topic.name);
+    renderTopics();renderContacts();
+   }));
+   remove.className='alt';row.append(remove);
+  }
+  return row;
+ }));
+}
+$('manageGroupTopics').onclick=()=>{renderTopics();topicDialog.showModal();};
+$('closeTopics').onclick=()=>topicDialog.close();
+$('deleteCurrentTopic').onclick=()=>act(async()=>{
+ const selected=selectedContact();
+ if(!selected?.parent||!confirm('Удалить подчат и всю его историю?'))return;
+ await api(route('group-topic-delete',selected.name),{});
+ topicDialog.close();contacts=contacts.filter(item=>item.name!==selected.name);choose(selected.parent);
+});
+topicForm.onsubmit=async event=>{
+ event.preventDefault();
+ const selected=selectedContact(),parent=topicRoot(selected);
+ try{
+  const {room}=await api(route('group-topics',parent),{parent,title:topicForm.elements.title.value});
+  topicForm.reset();topicDialog.close();await refresh();choose(room);
+ }catch(error){$('topicError').textContent=error.message;$('topicError').hidden=false;}
 };
 const groupDialog=$('groupDialog'), groupForm=$('groupForm');
 $('newGroup').onclick=()=>{

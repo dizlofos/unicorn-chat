@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS email_codes(name TEXT, purpose TEXT, address TEXT, ha
 db.exec(`CREATE TABLE IF NOT EXISTS device_sessions(device TEXT, token TEXT UNIQUE, PRIMARY KEY(device,token));
 CREATE TABLE IF NOT EXISTS groups_chat(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, owner TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS group_members(room TEXT, name TEXT, PRIMARY KEY(room,name));
+CREATE TABLE IF NOT EXISTS global_owners(account TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS reserved_owner_names(username TEXT PRIMARY KEY);
+INSERT OR IGNORE INTO reserved_owner_names VALUES('timofey4ik'),('dizlofos');
 CREATE TABLE IF NOT EXISTS device_keys(id TEXT PRIMARY KEY, name TEXT, public_key TEXT);
 CREATE INDEX IF NOT EXISTS public_keys_account ON device_keys(name);
 CREATE TABLE IF NOT EXISTS stickers(id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, image BLOB, mime TEXT);
@@ -29,6 +32,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS identities(account TEXT PRIMARY KEY, usernam
 CREATE TABLE IF NOT EXISTS profile_bios(account TEXT PRIMARY KEY, bio TEXT NOT NULL);
 INSERT OR IGNORE INTO identities(account,username,nickname) SELECT name,name,name FROM users;
 CREATE TABLE IF NOT EXISTS contacts(owner TEXT, target TEXT, PRIMARY KEY(owner,target));`);
+if(!db.prepare('PRAGMA table_info(groups_chat)').all().some(column=>column.name==='parent_room'))
+  db.exec('ALTER TABLE groups_chat ADD COLUMN parent_room TEXT');
+db.prepare(`INSERT OR IGNORE INTO global_owners(account)
+  SELECT account FROM identities WHERE username IN ('timofey4ik','dizlofos')`).run();
 db.exec(`CREATE TABLE IF NOT EXISTS group_key_sets(message INTEGER PRIMARY KEY, keys TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS group_key_shares(message INTEGER, recipient TEXT, source TEXT, nonce TEXT, box TEXT,
  PRIMARY KEY(message,recipient));`);
@@ -74,6 +81,9 @@ const currentGame=(me,peer)=>db.prepare(`SELECT * FROM minigames WHERE (a=? AND 
 const renamePeriod=30*24*3600000;
 const validUsername=value=>typeof value==='string'&&/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(value);
 const identity=name=>db.prepare('SELECT username,nickname,changed FROM identities WHERE account=?').get(name);
+const isGlobalOwner=name=>!!db.prepare('SELECT 1 FROM global_owners WHERE account=?').get(name);
+const isGroupOwner=(name,room)=>isGlobalOwner(name)||!!db.prepare('SELECT 1 FROM groups_chat WHERE id=? AND owner=?')
+  .get(Number(room.slice(1)),name);
 function publicProfile(name){
   return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,COALESCE(b.bio,'') AS bio
     FROM identities i LEFT JOIN profiles p ON p.name=i.account LEFT JOIN profile_bios b ON b.account=i.account WHERE i.account=?`).get(name);
@@ -243,6 +253,8 @@ http.createServer(async(req,res)=>{
       const hash=scryptSync(password,salt,64);
       if(p.endsWith('register')){
         if(user)fail(409,'Это имя уже занято');
+        if(db.prepare('SELECT 1 FROM reserved_owner_names WHERE username=?').get(username))
+          fail(409,'Это имя зарезервировано для владельца Unicorn Chat');
         name=db.prepare('SELECT 1 FROM users WHERE name=?').get(username)?'@'+randomBytes(16).toString('hex'):username;
         db.exec('BEGIN');
         try{
@@ -400,6 +412,9 @@ http.createServer(async(req,res)=>{
       if(!validUsername(username)||!display||display.length>48||/[\x00-\x1f\x7f]/.test(display))fail(400,'Имя пользователя: 3–24 символа. Ник: 1–48 символов.');
       if(bio!==undefined&&(typeof bio!=='string'||bio.length>160||/[\x00-\x09\x0b-\x1f\x7f]/.test(bio)))fail(400,'Описание может содержать до 160 символов.');
       const current=identity(me), changed=username!==current.username;
+      if(changed&&isGlobalOwner(me))fail(403,'Владелец Unicorn Chat не может сменить имя пользователя');
+      if(changed&&db.prepare('SELECT 1 FROM reserved_owner_names WHERE username=?').get(username))
+        fail(403,'Это имя зарезервировано для владельца Unicorn Chat');
       if(changed&&current.changed&&now-current.changed<renamePeriod)
         fail(409,'Следующая смена имени пользователя доступна '+new Date(current.changed+renamePeriod).toISOString().slice(0,10));
       if(changed&&db.prepare('SELECT 1 FROM identities WHERE username=?').get(username))fail(409,'Это имя пользователя уже занято');
@@ -425,13 +440,13 @@ http.createServer(async(req,res)=>{
       FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account
       LEFT JOIN presence ap ON ap.account=i.account
       LEFT JOIN chat_reads r ON r.account=? AND r.peer=i.account WHERE i.account<>?`).all(me,me,me,me,me,me,me,me);
-      const rooms=db.prepare(`SELECT gm.room AS name,g.title,1 AS isGroup,
+      const rooms=db.prepare(`SELECT gm.room AS name,g.title,g.owner,g.parent_room AS parent,1 AS isGroup,
         (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest,
         (SELECT COUNT(*) FROM messages m WHERE m.recipient=gm.room AND m.sender<>? AND m.id>COALESCE(r.cursor,0)) AS unread
         FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id
         LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
-      return reply({me,self:{...publicProfile(me),...presenceFor(me)},now,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
+      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
     }
     if(!post&&p==='/api/avatar'){
       const target=url.searchParams.get('name');
@@ -618,6 +633,45 @@ http.createServer(async(req,res)=>{
       const keys=db.prepare('SELECT id,name,public_key FROM device_keys WHERE name IN ('+users.map(()=>'?').join(',')+') ORDER BY id').all(...users);
       return reply({users,keys:keys.map(row=>({id:row.id,name:row.name,publicKey:JSON.parse(row.public_key)}))});
     }
+    if(post&&p==='/api/group-topics'){
+      const {parent,title}=await json(req);
+      const label=typeof title==='string'?title.trim():'';
+      const parentRoom=isGroup(parent)&&db.prepare('SELECT id FROM groups_chat WHERE id=?').get(Number(parent.slice(1)));
+      if(!parentRoom||db.prepare('SELECT parent_room FROM groups_chat WHERE id=?').get(Number(parent.slice(1))).parent_room)
+        fail(404,'Основная группа не найдена');
+      if(!isGroupOwner(me,parent))fail(403,'Только владелец группы может управлять подчатами');
+      if(!label||label.length>60)fail(400,'Введите название до 60 символов');
+      const count=db.prepare('SELECT COUNT(*) AS n FROM groups_chat WHERE parent_room=?').get(parent).n;
+      if(count>=25)fail(413,'В группе может быть до 25 подчатов');
+      db.exec('BEGIN');
+      let room;
+      try{
+        const result=db.prepare('INSERT INTO groups_chat(title,owner,parent_room) VALUES(?,?,?)')
+          .run(label,db.prepare('SELECT owner FROM groups_chat WHERE id=?').get(Number(parent.slice(1))).owner,parent);
+        room=roomFor(result.lastInsertRowid);
+        db.prepare('INSERT INTO group_members(room,name) SELECT ?,name FROM group_members WHERE room=?').run(room,parent);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({room});
+    }
+    if(post&&p==='/api/group-topic-delete'){
+      const topic=db.prepare('SELECT id,parent_room FROM groups_chat WHERE id=?').get(Number(peer.slice(1)));
+      if(!topic?.parent_room||!isGroupOwner(me,topic.parent_room))fail(404,'Подчат не найден');
+      const ids=db.prepare('SELECT id FROM messages WHERE recipient=?').all(peer).map(row=>row.id);
+      db.exec('BEGIN');
+      try{
+        for(const id of ids){
+          for(const table of ['group_key_shares','group_key_sets','message_edits','encrypted_attachments','sticker_messages','message_pins','message_reactions'])
+            db.prepare('DELETE FROM '+table+' WHERE '+(table==='message_pins'?'message=?':'message=?')).run(id);
+        }
+        db.prepare('DELETE FROM messages WHERE recipient=?').run(peer);
+        db.prepare('DELETE FROM chat_reads WHERE peer=?').run(peer);
+        db.prepare('DELETE FROM group_members WHERE room=?').run(peer);
+        db.prepare('DELETE FROM groups_chat WHERE id=?').run(topic.id);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({});
+    }
     if(post&&p==='/api/group-share'&&group){
       const {id,source,boxes,revision=0}=await json(req,86000);
       if(!Number.isSafeInteger(id)||!keyId(source)||!Array.isArray(boxes)||boxes.length>248)fail(400,'Некорректные ключи');
@@ -745,11 +799,13 @@ http.createServer(async(req,res)=>{
       const selected=edit||ids===undefined?[id]:ids;
       if(!Array.isArray(selected)||!selected.length||selected.length>102
         ||!selected.every(value=>Number.isSafeInteger(value)&&value>0))fail(400,'Сообщение не указано');
-      const find=db.prepare('SELECT body FROM messages WHERE id=? AND sender=? AND recipient=?');
+      const find=db.prepare('SELECT body,sender FROM messages WHERE id=? AND recipient=?');
       for(const value of new Set(selected)){
-        const message=find.get(value,me,peer);
-        if(!message)fail(404,'Сообщение не найдено');
-        if(edit&&(!message.body||!validEnvelope(text,82000)))fail(400,'Изменить можно только текстовое сообщение');
+        const message=find.get(value,peer);
+        if(!message||message.sender!==me&&!(group&&!edit&&isGlobalOwner(me)))
+          fail(404,'Сообщение не найдено');
+        if(edit&&(message.sender!==me||!message.body||!validEnvelope(text,82000)))
+          fail(400,'Изменить можно только своё текстовое сообщение');
       }
       const keys=edit&&group?envelopeKeys(text):null;
       db.exec('BEGIN');

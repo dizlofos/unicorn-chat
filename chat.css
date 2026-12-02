@@ -194,3 +194,12 @@ dialog form button { margin-top:5px }
 .search-result-person button { flex:0 0 auto; margin:0 }
 #searchResult { max-height:40dvh; overflow:auto }
 #voiceNoteButton { width:36px; height:36px; min-width:36px; padding:0; display:grid; place-items:center; border-radius:50%; font-size:1.05rem }
+
+.topic-list { display:grid; gap:7px; margin:12px 0 }
+.topic-row { display:flex; gap:6px; align-items:center }
+.topic-row button:first-child { flex:1; text-align:left }
+#newTopicForm { padding-bottom:10px; border-bottom:1px solid var(--border) }
+#newTopicForm input { display:block; width:100%; margin-top:5px }
+
+.contact.subchat { margin-left:14px; width:calc(100% - 14px); min-height:52px }
+.contact.subchat .avatar { width:34px; height:34px; flex-basis:34px }
