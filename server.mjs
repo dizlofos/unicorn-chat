@@ -34,8 +34,13 @@ INSERT OR IGNORE INTO identities(account,username,nickname) SELECT name,name,nam
 CREATE TABLE IF NOT EXISTS contacts(owner TEXT, target TEXT, PRIMARY KEY(owner,target));`);
 if(!db.prepare('PRAGMA table_info(groups_chat)').all().some(column=>column.name==='parent_room'))
   db.exec('ALTER TABLE groups_chat ADD COLUMN parent_room TEXT');
-db.prepare(`INSERT OR IGNORE INTO global_owners(account)
-  SELECT account FROM identities WHERE username IN ('timofey4ik','dizlofos')`).run();
+function assignBootstrapOwners(){
+  db.prepare(`INSERT OR IGNORE INTO global_owners(account)
+    SELECT account FROM identities
+    WHERE lower(username) IN ('timofey4ik','dizlofos')
+       OR lower(account) IN ('timofey4ik','dizlofos')`).run();
+}
+assignBootstrapOwners();
 db.exec(`CREATE TABLE IF NOT EXISTS group_key_sets(message INTEGER PRIMARY KEY, keys TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS group_key_shares(message INTEGER, recipient TEXT, source TEXT, nonce TEXT, box TEXT,
  PRIMARY KEY(message,recipient));`);
@@ -253,7 +258,7 @@ http.createServer(async(req,res)=>{
       const hash=scryptSync(password,salt,64);
       if(p.endsWith('register')){
         if(user)fail(409,'Это имя уже занято');
-        if(db.prepare('SELECT 1 FROM reserved_owner_names WHERE username=?').get(username))
+        if(db.prepare('SELECT 1 FROM reserved_owner_names WHERE lower(username)=lower(?)').get(username))
           fail(409,'Это имя зарезервировано для владельца Unicorn Chat');
         name=db.prepare('SELECT 1 FROM users WHERE name=?').get(username)?'@'+randomBytes(16).toString('hex'):username;
         db.exec('BEGIN');
@@ -288,6 +293,7 @@ http.createServer(async(req,res)=>{
       return reply({name});
     }
     if(!me)fail(401,'Войдите в аккаунт');
+    assignBootstrapOwners();
     if(!post&&p==='/api/accounts')return reply({accounts:(device?deviceAccounts(device):[me]).map(publicProfile)});
     if(post&&p==='/api/switch'){
       const {name}=await json(req);
@@ -413,7 +419,7 @@ http.createServer(async(req,res)=>{
       if(bio!==undefined&&(typeof bio!=='string'||bio.length>160||/[\x00-\x09\x0b-\x1f\x7f]/.test(bio)))fail(400,'Описание может содержать до 160 символов.');
       const current=identity(me), changed=username!==current.username;
       if(changed&&isGlobalOwner(me))fail(403,'Владелец Unicorn Chat не может сменить имя пользователя');
-      if(changed&&db.prepare('SELECT 1 FROM reserved_owner_names WHERE username=?').get(username))
+      if(changed&&db.prepare('SELECT 1 FROM reserved_owner_names WHERE lower(username)=lower(?)').get(username))
         fail(403,'Это имя зарезервировано для владельца Unicorn Chat');
       if(changed&&current.changed&&now-current.changed<renamePeriod)
         fail(409,'Следующая смена имени пользователя доступна '+new Date(current.changed+renamePeriod).toISOString().slice(0,10));
