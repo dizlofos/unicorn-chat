@@ -1,15 +1,45 @@
 const $=id=>document.getElementById(id);
-const select=$('peer'), draft=document.querySelector('textarea');
-let me='', generation=0, rendered='', idle=false;
+const draft=document.querySelector('textarea');
+let me='', peer='', contacts=[], ownAvatar=false, twoFactor=false, version=0;
+let generation=0, rendered='', listKey='', idle=false, configuring=false;
 function status(text=''){ $('error').textContent=text; $('error').hidden=!text; }
 async function api(path, data){
  const opts=data===undefined?{}:data instanceof File?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
  const response=await fetch('/api/'+path,opts);
  const result=await response.json();
- if(!response.ok)throw Object.assign(new Error(result.error),{status:response.status});
+ if(!response.ok)throw Object.assign(new Error(result.error),{status:response.status,secondFactor:result.secondFactor});
  return result;
 }
-const route=(path,peer=select.value)=>path+'?peer='+encodeURIComponent(peer);
+const route=(path,target=peer)=>path+'?peer='+encodeURIComponent(target);
+function avatar(name,hasPhoto){
+ const item=document.createElement(hasPhoto?'img':'span');
+ item.className='avatar';
+ if(hasPhoto){item.alt='';item.src='/api/avatar?name='+encodeURIComponent(name)+'&v='+version;}
+ else item.textContent=Array.from(name)[0]?.toUpperCase()||'✦';
+ return item;
+}
+function contactTitle(){
+ const title=$('title'), selected=contacts.find(p=>p.name===peer);
+ if(selected)title.replaceChildren(avatar(peer,selected.avatar),document.createTextNode(peer));
+ else title.textContent='Переписка';
+}
+function renderContacts(){
+ const key=JSON.stringify([contacts,me,peer,ownAvatar,version]);
+ if(key===listKey)return;
+ listKey=key;
+ $('noContacts').hidden=contacts.length>0;
+ $('selfAvatar').replaceChildren(avatar(me,ownAvatar));
+ $('profileAvatar').replaceChildren(avatar(me,ownAvatar));
+ $('removeAvatar').disabled=!ownAvatar;
+ $('contacts').replaceChildren(...contacts.map(person=>{
+  const button=document.createElement('button');
+  button.className='contact';
+  button.setAttribute('aria-pressed',String(peer===person.name));
+  button.append(avatar(person.name,person.avatar),document.createTextNode(person.name));
+  button.onclick=()=>choose(person.name);return button;
+ }));
+ contactTitle();
+}
 function render(data){
  const key=JSON.stringify(data);
  if(key===rendered)return;
@@ -45,15 +75,12 @@ async function refresh(){
  idle=true;
  const stamp=generation;
  try{
-  const {me:name,people}=await api('people');
+  const data=await api('people');
   if(stamp!==generation)return;
-  me=name;$('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('me').textContent='✦ '+name;
-  if(JSON.stringify(people)!==JSON.stringify(Array.from(select.options).slice(1).map(o=>o.value))){
-   const chosen=select.value;
-   select.replaceChildren(new Option('Выберите друга',''),...people.map(p=>new Option(p,p)));
-   select.value=chosen;
-  }
-  if(select.value){
+  me=data.me;contacts=data.people;ownAvatar=data.avatar;twoFactor=data.twoFactor;
+  $('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('me').textContent=me;
+  renderContacts();
+  if(peer){
    const data=await api(route('chat'));
    if(stamp===generation)render(data);
   }
@@ -65,17 +92,29 @@ async function refresh(){
  }finally{idle=false;}
 }
 async function act(fn){try{status();await fn();await refresh();}catch(err){status(err.message);}}
-select.onchange=()=>{
- generation++;rendered='';$('messages').replaceChildren();$('game').hidden=true;
- $('compose').hidden=!select.value;$('start').disabled=!select.value;
- $('title').textContent=select.value||'Переписка';draft.value='';refresh();
-};
+function choose(name){
+ if(peer===name)return;
+ generation++;peer=name;rendered='';
+ $('workspace').classList.toggle('selected',!!name);
+ $('messages').replaceChildren();$('game').hidden=true;
+ $('compose').hidden=!name;$('start').disabled=!name;
+ draft.value='';renderContacts();refresh();
+}
+$('back').onclick=()=>choose('');
 $('auth').onsubmit=event=>{
  event.preventDefault();
  const form=event.currentTarget;
- act(async()=>{await api(event.submitter?.value||'login',Object.fromEntries(new FormData(form)));form.reset();});
+ act(async()=>{
+  try{
+   await api(event.submitter?.value||'login',Object.fromEntries(new FormData(form)));
+   form.reset();$('loginCode').hidden=true;
+  }catch(err){
+   if(err.secondFactor){$('loginCode').hidden=false;form.elements.code.focus();}
+   throw err;
+  }
+ });
 };
-$('logout').onclick=()=>act(async()=>{await api('logout',{});select.value='';select.onchange();});
+$('logout').onclick=()=>act(async()=>{await api('logout',{});choose('');});
 $('start').onclick=()=>act(()=>api(route('game'),{cell:null}));
 $('compose').onsubmit=event=>{
  event.preventDefault();
@@ -88,6 +127,53 @@ $('file').onchange=event=>{
  if(!file)return;
  if(file.size>8*1024*1024)return status('Максимальный размер файла — 8 МБ');
  act(()=>api(route('upload')+'&name='+encodeURIComponent(file.name),file));
+};
+const dialog=$('settingsDialog'), security=$('security');
+function settingsStatus(text=''){
+ $('settingsStatus').textContent=text;$('settingsStatus').hidden=!text;
+}
+function showSecurity(){
+ $('factorState').textContent=twoFactor?'Защита включена':'Защита выключена';
+ $('setupInfo').hidden=!configuring;
+ $('securityCode').hidden=!twoFactor&&!configuring;
+ $('securityAction').textContent=twoFactor?'Отключить':configuring?'Подтвердить':'Получить ключ';
+}
+async function settingsAction(fn){
+ settingsStatus();
+ try{await fn();}catch(err){settingsStatus(err.message);}
+}
+$('settings').onclick=()=>{
+ configuring=false;security.reset();security.hidden=false;
+ $('recoveryPanel').hidden=true;settingsStatus();showSecurity();dialog.showModal();
+};
+$('closeSettings').onclick=()=>dialog.close();
+dialog.onclose=()=>{
+ security.reset();$('setupKey').textContent='';$('recovery').textContent='';
+};
+$('avatarFile').onchange=event=>{
+ const file=event.target.files[0];event.target.value='';
+ if(!file)return;
+ if(file.size>1024*1024)return settingsStatus('Размер аватара ограничен 1 МБ');
+ settingsAction(async()=>{await api('avatar',file);ownAvatar=true;version++;renderContacts();});
+};
+$('removeAvatar').onclick=()=>settingsAction(async()=>{
+ await api('avatar',new File([],'empty'));ownAvatar=false;version++;renderContacts();
+});
+security.onsubmit=event=>{
+ event.preventDefault();
+ settingsAction(async()=>{
+  const action=twoFactor?'disable':configuring?'enable':'setup';
+  const data=await api('security',{...Object.fromEntries(new FormData(security)),action});
+  if(data.key){
+   configuring=true;$('setupKey').textContent=data.key;
+  }else{
+   configuring=false;twoFactor=action==='enable';security.reset();$('setupKey').textContent='';
+   if(data.recovery){
+    $('recovery').textContent=data.recovery.join('\n');$('recoveryPanel').hidden=false;security.hidden=true;
+   }
+  }
+  showSecurity();
+ });
 };
 refresh();
 setInterval(refresh,1500);

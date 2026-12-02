@@ -1,6 +1,6 @@
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
-import {randomBytes,scryptSync,timingSafeEqual} from 'node:crypto';
+import {randomBytes,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
 import {readFileSync,mkdirSync} from 'node:fs';
 
 const dir=process.env.DATA_DIR||'data';
@@ -11,6 +11,49 @@ CREATE TABLE IF NOT EXISTS users(name TEXT PRIMARY KEY, salt TEXT, hash BLOB);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,name TEXT,expires INTEGER);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, sender TEXT, recipient TEXT, body TEXT, filename TEXT, file BLOB, created INTEGER);
 CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY,a TEXT,b TEXT,board TEXT,turn TEXT,result TEXT);`);
+db.exec(`CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, avatar BLOB, mime TEXT, secret TEXT, pending TEXT, last_step INTEGER, recovery TEXT);`);
+const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32(bytes){
+  let bits=0,value=0,out='';
+  for(const byte of bytes){
+    value=(value<<8)|byte;bits+=8;
+    while(bits>=5){bits-=5;out+=alphabet[(value>>>bits)&31];}
+  }
+  return out;
+}
+function otpStep(secret,code){
+  if(typeof code!=='string'||!/^\d{6}$/.test(code))return null;
+  const now=Math.floor(Date.now()/30000);
+  for(const step of [now,now-1,now+1]){
+    const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(step));
+    const hash=createHmac('sha1',Buffer.from(secret,'hex')).update(counter).digest();
+    const expected=String((hash.readUInt32BE(hash.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
+    if(timingSafeEqual(Buffer.from(expected),Buffer.from(code)))return step;
+  }
+  return null;
+}
+const digest=code=>createHash('sha256').update(code).digest('hex');
+const profile=name=>db.prepare('SELECT * FROM profiles WHERE name=?').get(name);
+function secondFactor(name,settings,code){
+  if(typeof code!=='string')return false;
+  code=code.trim().toLowerCase();
+  const step=otpStep(settings.secret,code);
+  if(step!==null&&step>(settings.last_step??-1)){
+    db.prepare('UPDATE profiles SET last_step=? WHERE name=?').run(step,name);return true;
+  }
+  if(!/^[a-f0-9]{20}$/.test(code))return false;
+  const codes=JSON.parse(settings.recovery||'[]'), index=codes.indexOf(digest(code));
+  if(index<0)return false;
+  codes.splice(index,1);
+  db.prepare('UPDATE profiles SET recovery=? WHERE name=?').run(JSON.stringify(codes),name);
+  return true;
+}
+function avatarType(file){
+  if(file.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'image/png';
+  if(file.subarray(0,3).equals(Buffer.from('ffd8ff','hex')))return 'image/jpeg';
+  if(file.toString('ascii',0,4)==='RIFF'&&file.toString('ascii',8,12)==='WEBP')return 'image/webp';
+  fail(400,'Выберите PNG, JPEG или WebP');
+}
 const page=readFileSync(new URL('./index.html',import.meta.url));
 const js=readFileSync(new URL('./client.js',import.meta.url));
 const maxFile=8*1024*1024;
@@ -43,7 +86,7 @@ http.createServer(async(req,res)=>{
       const quota=attempts.get(ip)||{count:0,until:now+60000};
       if(++quota.count>40)fail(429,'Слишком много попыток. Попробуйте через минуту.');
       attempts.set(ip,quota);
-      const {name,password}=await json(req);
+      const {name,password,code}=await json(req);
       if(typeof name!=='string'||!/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(name)||typeof password!=='string'||password.length<8||password.length>128)fail(400,'Имя: 3–24 символа. Пароль: 8–128 символов.');
       const user=db.prepare('SELECT salt,hash FROM users WHERE name=?').get(name);
       const salt=user?.salt||randomBytes(16).toString('hex');
@@ -52,6 +95,9 @@ http.createServer(async(req,res)=>{
         if(user)fail(409,'Это имя уже занято');
         db.prepare('INSERT INTO users VALUES(?,?,?)').run(name,salt,hash);
       }else if(!user||!timingSafeEqual(hash,user.hash))fail(401,'Неверное имя или пароль');
+      const settings=profile(name);
+      if(settings?.secret&&!secondFactor(name,settings,code))
+        return reply({error:code?'Неверный или уже использованный код':'Введите код из приложения или резервный код',secondFactor:true},401);
       const token=randomBytes(32).toString('hex');
       db.prepare('DELETE FROM sessions WHERE expires<?').run(now);
       db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(token,name,now+604800000);
@@ -65,7 +111,50 @@ http.createServer(async(req,res)=>{
       db.prepare('DELETE FROM sessions WHERE token=?').run(token);
       res.setHeader('Set-Cookie','session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0');return reply({});
     }
-    if(!post&&p==='/api/people')return reply({me,people:db.prepare('SELECT name FROM users WHERE name<>? ORDER BY name').all(me).map(row=>row.name)});
+    if(!post&&p==='/api/people'){
+      const people=db.prepare(`SELECT u.name, p.avatar IS NOT NULL AS avatar,
+        (SELECT MAX(m.id) FROM messages m WHERE (m.sender=u.name AND m.recipient=?) OR (m.sender=? AND m.recipient=u.name)) AS latest
+        FROM users u LEFT JOIN profiles p ON p.name=u.name WHERE u.name<>? ORDER BY latest DESC, u.name`).all(me,me,me);
+      const mine=profile(me);
+      return reply({me,people,avatar:!!mine?.avatar,twoFactor:!!mine?.secret});
+    }
+    if(!post&&p==='/api/avatar'){
+      const image=db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(url.searchParams.get('name'));
+      if(!image?.avatar)fail(404,'Аватар отсутствует');
+      res.writeHead(200,{'Content-Type':image.mime});return res.end(image.avatar);
+    }
+    if(post&&p==='/api/avatar'){
+      const file=await body(req,1024*1024), mime=file.length?avatarType(file):null;
+      db.prepare(`INSERT INTO profiles(name,avatar,mime) VALUES(?,?,?) ON CONFLICT(name)
+        DO UPDATE SET avatar=excluded.avatar,mime=excluded.mime`).run(me,file.length?file:null,mime);
+      return reply({});
+    }
+    if(post&&p==='/api/security'){
+      const {action,password,code}=await json(req);
+      const user=db.prepare('SELECT salt,hash FROM users WHERE name=?').get(me);
+      if(typeof password!=='string'||password.length>128||!timingSafeEqual(scryptSync(password,user.salt,64),user.hash))fail(403,'Неверный пароль');
+      const settings=profile(me);
+      if(action==='setup'&&!settings?.secret){
+        const key=randomBytes(20);
+        db.prepare(`INSERT INTO profiles(name,pending) VALUES(?,?) ON CONFLICT(name)
+          DO UPDATE SET pending=excluded.pending`).run(me,key.toString('hex'));
+        return reply({key:base32(key)});
+      }
+      if(action==='enable'&&!settings?.secret&&settings?.pending){
+        const step=otpStep(settings.pending,code);
+        if(step===null)fail(400,'Код из приложения не совпадает');
+        const recovery=Array.from({length:8},()=>randomBytes(10).toString('hex'));
+        db.prepare('UPDATE profiles SET secret=pending,pending=NULL,last_step=?,recovery=? WHERE name=?')
+          .run(step,JSON.stringify(recovery.map(digest)),me);
+        return reply({recovery});
+      }
+      if(action==='disable'&&settings?.secret){
+        if(!secondFactor(me,settings,code))fail(400,'Неверный или уже использованный код');
+        db.prepare('UPDATE profiles SET secret=NULL,pending=NULL,last_step=NULL,recovery=NULL WHERE name=?').run(me);
+        return reply({});
+      }
+      fail(409,'Обновите настройки и попробуйте снова');
+    }
     if(!post&&p.startsWith('/api/file/')){
       const file=db.prepare('SELECT filename,file FROM messages WHERE id=? AND (sender=? OR recipient=?) AND filename IS NOT NULL').get(Number(p.split('/').pop()),me,me);
       if(!file)fail(404,'Файл не найден');
