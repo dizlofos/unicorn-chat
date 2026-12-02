@@ -1,0 +1,165 @@
+'use strict';
+
+window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
+ const el=id=>document.getElementById(id);
+ const audio=el('callAudio'), panel=el('callPanel');
+ const supported=()=>typeof RTCPeerConnection==='function'&&Boolean(navigator.mediaDevices?.getUserMedia);
+ let current=null, connection=null, stream=null, busy=false, polling=false, revision=0, owner='';
+
+ function updateButton(){
+  const {peer,group}=identity();
+  el('callButton').hidden=!peer||group||!supported();
+  el('callButton').disabled=busy||!!current;
+ }
+ function show(title,message,incoming=false){
+  el('callTitle').textContent=title;
+  el('callStatus').textContent=message;
+  el('acceptCall').hidden=!incoming;
+  el('acceptCall').disabled=busy;
+  el('muteCall').hidden=!stream||incoming;
+  el('muteCall').textContent=stream?.getAudioTracks()[0]?.enabled===false?'Включить микрофон':'Выключить микрофон';
+  el('endCall').textContent=incoming?'Отклонить':'Завершить';
+  panel.hidden=false;
+  updateButton();
+ }
+ function reset(){
+  revision++;
+  current=null;busy=false;owner='';
+  if(connection){connection.onconnectionstatechange=null;connection.close();connection=null;}
+  if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
+  audio.srcObject=null;audio.controls=false;panel.hidden=true;updateButton();
+ }
+ async function end(silent=false){
+  const id=current?.id, account=owner;
+  reset();
+  if(id&&account===identity().account){
+   try{await api('calls',{action:'end',id});}
+   catch(error){if(!silent&&error.status!==404)status(error.message);}
+  }
+ }
+ async function prepare(stamp){
+  const input=await navigator.mediaDevices.getUserMedia({audio:true});
+  if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error('Звонок отменён');}
+  stream=input;
+  const config=await api('call-config');
+  if(stamp!==revision)throw new Error('Звонок отменён');
+  const rtc=new RTCPeerConnection(config);
+  connection=rtc;
+  for(const track of stream.getTracks())rtc.addTrack(track,stream);
+  rtc.ontrack=event=>{
+   audio.srcObject=event.streams[0]||new MediaStream([event.track]);
+   audio.play().catch(()=>{audio.controls=true;});
+  };
+  rtc.onconnectionstatechange=()=>{
+   if(stamp!==revision)return;
+   if(rtc.connectionState==='connected')show('Звонок с '+other(), 'Соединение установлено');
+   if(rtc.connectionState==='failed'){
+    status('Не удалось установить звук. Для этой сети может понадобиться TURN.');
+    end(true);
+   }
+  };
+  return rtc;
+ }
+ function other(){
+  return current?.caller===owner?current.callee:current?.caller||'';
+ }
+ async function gather(rtc,description){
+  await rtc.setLocalDescription(description);
+  if(rtc.iceGatheringState!=='complete'){
+   await new Promise(resolve=>{
+    const finish=()=>{clearTimeout(timer);rtc.removeEventListener('icegatheringstatechange',changed);resolve();};
+    const changed=()=>{if(rtc.iceGatheringState==='complete')finish();};
+    const timer=setTimeout(finish,6000);
+    rtc.addEventListener('icegatheringstatechange',changed);
+   });
+  }
+  return JSON.stringify(rtc.localDescription);
+ }
+ async function unpack(signal,account,peer,sender){
+  return JSON.parse(await secureChat.decrypt(signal,account,peer,sender,await getDevice()));
+ }
+ async function start(){
+  if(!supported()||busy||current)return;
+  const {account,peer,group}=identity();
+  if(!account||!peer||group)return;
+  busy=true;owner=account;
+  const stamp=++revision;
+  show('Звонок с '+peer,'Подключаем микрофон…');
+  try{
+   const rtc=await prepare(stamp);
+   const payload=await gather(rtc,await rtc.createOffer());
+   const signal=await encryptFor(payload,account,peer);
+   if(stamp!==revision)return;
+   const {call}=await api('calls',{action:'start',peer,signal});
+   if(stamp!==revision){
+    if(identity().account===account)await api('calls',{action:'end',id:call.id}).catch(()=>{});
+    return;
+   }
+   current=call;busy=false;show('Звонок с '+peer,'Ожидаем ответа…');
+  }catch(error){if(stamp===revision){reset();status(error.message);}}
+ }
+ async function accept(){
+  if(!current||busy||current.callee!==owner)return;
+  const incoming=current, account=owner, stamp=revision;
+  busy=true;show('Звонок от '+incoming.caller,'Подключаем микрофон…');
+  try{
+   const rtc=await prepare(stamp);
+   await rtc.setRemoteDescription(await unpack(incoming.offer,account,incoming.caller,incoming.caller));
+   const payload=await gather(rtc,await rtc.createAnswer());
+   const signal=await encryptFor(payload,account,incoming.caller);
+   if(stamp!==revision)return;
+   const {call}=await api('calls',{action:'accept',id:incoming.id,signal});
+   if(stamp!==revision)return;
+   current=call;busy=false;show('Звонок с '+incoming.caller,rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
+  }catch(error){if(stamp===revision){status(error.message);await end(true);}}
+ }
+ async function poll(){
+  const account=identity().account;
+  if(!supported()||!account||busy||polling)return;
+  const stamp=revision;
+  polling=true;
+  try{
+   const path=current?'calls?id='+current.id:'calls';
+   const result=await api(path).catch(()=>null);
+   if(!result)return;
+   const {call}=result;
+   if(stamp!==revision||identity().account!==account)return;
+   if(!call||call.phase==='ended'){
+    if(current){reset();status('Звонок завершён');}
+    return;
+   }
+   if(!current){
+    if(call.callee!==account||call.phase!=='ringing')return;
+    current=call;owner=account;
+    show('Звонок от '+call.caller,'Входящий аудиозвонок',true);return;
+   }
+   if(call.phase==='active'&&current.phase==='ringing'&&call.caller===account&&connection){
+    const rtc=connection;
+    const answer=await unpack(call.answer,account,call.callee,call.callee);
+    if(stamp!==revision)return;
+    await rtc.setRemoteDescription(answer);
+    if(stamp!==revision)return;
+    current=call;show('Звонок с '+call.callee,rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
+   }
+  }catch(error){
+   if(stamp===revision&&current&&error.status!==401&&connection?.signalingState==='have-local-offer'){
+    status(error.message);await end(true);
+   }
+  }finally{polling=false;}
+ }
+ el('callButton').onclick=start;
+ el('acceptCall').onclick=accept;
+ el('endCall').onclick=()=>end();
+ el('muteCall').onclick=()=>{
+  const track=stream?.getAudioTracks()[0];
+  if(track){track.enabled=!track.enabled;el('muteCall').textContent=track.enabled?'Выключить микрофон':'Включить микрофон';}
+ };
+ window.addEventListener('pagehide',()=>{
+  if(current?.id&&owner===identity().account){
+   fetch('/api/calls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'end',id:current.id}),keepalive:true}).catch(()=>{});
+  }
+  reset();
+ });
+ setInterval(poll,1300);
+ return {reset,updateButton,end};
+};

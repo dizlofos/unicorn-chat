@@ -32,9 +32,42 @@ function getDevice(){
  task.catch(()=>{if(deviceKey===task)deviceKey=null;});
  return task;
 }
-function showEncryption(){
- $('secureMode').hidden=!peer;
+const systemTheme=matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(){
+ const saved=localStorage.getItem('unicorn-theme')||'system';
+ $('theme').value=saved;
+ document.documentElement.dataset.theme=saved==='system'?(systemTheme.matches?'dark':'light'):saved;
 }
+$('theme').onchange=event=>{localStorage.setItem('unicorn-theme',event.target.value);applyTheme();};
+systemTheme.addEventListener('change',applyTheme);
+applyTheme();
+let replyDraft=null;
+function setReply(reply){
+ replyDraft=reply;
+ $('replyDraft').hidden=!reply;
+ $('replyPreview').textContent=reply?reply.sender+' · '+reply.preview:'';
+}
+$('cancelReply').onclick=()=>setReply(null);
+function readText(value){
+ try{
+  const data=JSON.parse(value);
+  if(data?.format==='unicorn-reply-v1'&&typeof data.text==='string')
+   return {text:data.text,reply:typeof data.reply?.sender==='string'&&typeof data.reply?.preview==='string'?data.reply:null};
+ }catch{}
+ return {text:value,reply:null};
+}
+function quote(parent,reply){
+ if(!reply)return;
+ const block=document.createElement('div');block.className='reply-quote';
+ block.textContent=reply.sender.slice(0,60)+' · '+reply.preview.slice(0,140);
+ parent.append(block);
+}
+const pins=()=>new Set(JSON.parse(localStorage.getItem('unicorn-pins:'+me)||'[]'));
+$('pinDialog').onclick=()=>{
+ const saved=pins();
+ if(saved.has(peer))saved.delete(peer);else saved.add(peer);
+ localStorage.setItem('unicorn-pins:'+me,JSON.stringify([...saved]));renderContacts();
+};
 async function encryptFor(payload,account,target){
  const key=await getDevice(), participants=await api(route('keys',target));
  if(me!==account)throw new Error('Аккаунт изменился');
@@ -95,23 +128,28 @@ function contactTitle(){
 }
 function renderContacts(){
  const query=$('contactSearch').value.trim().toLowerCase();
- const key=JSON.stringify([contacts,me,peer,ownAvatar,version,query]);
+ const pinned=pins();
+ const key=JSON.stringify([contacts,me,peer,ownAvatar,version,query,[...pinned]]);
  if(key===listKey)return;
  listKey=key;
  $('noContacts').hidden=contacts.length>0;
  $('selfAvatar').replaceChildren(avatar(me,ownAvatar));
  $('profileAvatar').replaceChildren(avatar(me,ownAvatar));
  $('removeAvatar').disabled=!ownAvatar;
- $('contacts').replaceChildren(...contacts.filter(person=>accountName(person).toLowerCase().includes(query)).map(person=>{
+ $('contacts').replaceChildren(...contacts.filter(person=>accountName(person).toLowerCase().includes(query)).sort((a,b)=>Number(pinned.has(b.name))-Number(pinned.has(a.name))).map(person=>{
   const button=document.createElement('button');
   button.className='contact';
   button.setAttribute('aria-pressed',String(peer===person.name));
   button.append(avatar(accountName(person),person.avatar),document.createTextNode(accountName(person)));
+  if(pinned.has(person.name)){const mark=document.createElement('span');mark.className='pinned';mark.textContent='★';button.append(mark);}
   button.onclick=()=>choose(person.name);return button;
  }));
  contactTitle();
  $('start').hidden=!!selectedContact()?.isGroup;
- showEncryption();
+ $('pinDialog').hidden=!peer;
+ $('pinDialog').textContent=pinned.has(peer)?'★':'☆';
+ $('pinDialog').setAttribute('aria-pressed',String(pinned.has(peer)));
+ voice.updateButton();
 }
 function render(data){
  const key=JSON.stringify(data);
@@ -122,6 +160,7 @@ function render(data){
   const bubble=document.createElement('article');
   bubble.className='bubble'+(message.sender===me?' mine':'');
   const account=me,target=peer;
+  let preview=message.body||message.filename||(message.sticker||message.encryptedAttachment==='sticker'?'Стикер':'Вложение');
   if(message.encryptedAttachment){
    if(message.encryptedAttachment==='sticker'){
     const image=document.createElement('img');image.className='sticker-message';image.alt='Зашифрованный стикер';bubble.append(image);
@@ -143,8 +182,13 @@ function render(data){
    const label=document.createElement('span');label.className='cipher-label';label.textContent='🔒 Зашифровано';
    const content=document.createElement('div');content.className='cipher-content';content.textContent='Расшифровка…';
    bubble.append(label,content);
+   preview='Зашифрованное сообщение';
    getDevice().then(key=>secureChat.decrypt(message.body,account,target,message.sender,key))
-    .then(text=>{content.textContent=text;if(message.sender!==account)translatedLine(content,text,message.id);})
+    .then(value=>{
+     const {text,reply}=readText(value);preview=text;
+     content.replaceChildren();quote(content,reply);content.append(document.createTextNode(text));
+     if(message.sender!==account)translatedLine(content,text,message.id);
+    })
     .catch(()=>content.textContent='Недоступно на этом устройстве');
   }else if(message.filename){
    const link=document.createElement('a');link.href='/api/file/'+message.id;link.textContent='📎 '+message.filename;bubble.append(link);
@@ -154,7 +198,10 @@ function render(data){
   }
   const meta=document.createElement('small');
   meta.textContent=message.sender+' · '+new Date(message.created).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
-  bubble.append(meta);
+  const tools=document.createElement('div');tools.className='message-tools';
+  const reply=document.createElement('button');reply.type='button';reply.className='reply-button';reply.textContent='Ответить';
+  reply.onclick=()=>{setReply({sender:message.sender,preview:preview.slice(0,140)});draft.focus();};
+  tools.append(meta,reply);bubble.append(tools);
   return bubble;
  }));
  if(nearEnd)log.scrollTop=log.scrollHeight;
@@ -203,7 +250,7 @@ function choose(name){
  $('workspace').classList.toggle('selected',!!name);
  $('messages').replaceChildren();$('game').hidden=true;
  $('compose').hidden=!name;$('start').disabled=!name;
- draft.value='';renderContacts();refresh();
+ draft.value='';setReply(null);renderContacts();refresh();
 }
 $('back').onclick=()=>choose('');
 $('contactSearch').oninput=renderContacts;
@@ -228,18 +275,17 @@ $('resendLogin').onclick=()=>{
   try{await api('login',data);}catch(err){if(!err.secondFactor)throw err;status(err.message);}
  });
 };
-$('logout').onclick=()=>act(async()=>{await api('logout',{});resetAccount();});
+$('logout').onclick=()=>act(async()=>{await voice.end(true);await api('logout',{});resetAccount();});
 $('start').onclick=()=>act(()=>api(route('game'),{cell:null}));
-$('secureMode').onclick=()=>status('Все новые сообщения в этом диалоге шифруются на устройствах. История с других устройств может быть недоступна.');
 $('compose').onsubmit=event=>{
  event.preventDefault();
- const text=draft.value, target=peer, account=me;
+ const text=draft.value, target=peer, account=me, reply=replyDraft;
  if(!text.trim()||!target)return;
  act(async()=>{
-  const body=await encryptFor(text,account,target);
+  const body=await encryptFor(reply?JSON.stringify({format:'unicorn-reply-v1',text,reply}):text,account,target);
   if(me!==account)throw new Error('Аккаунт изменился');
   await api(route('send',target),{text:body});
-  if(peer===target&&draft.value===text)draft.value='';
+  if(peer===target&&draft.value===text){draft.value='';if(reply===replyDraft)setReply(null);}
  });
 };
 $('file').onchange=event=>{
@@ -300,7 +346,7 @@ security.onsubmit=event=>{
  });
 };
 function resetAccount(){
- addingAccount=false;me='';contacts=[];ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
+ voice.reset();addingAccount=false;me='';contacts=[];ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
  translations.clear();listKey='';$('notice').hidden=true;$('cancelAdd').hidden=true;
  choose('');
 }
@@ -309,13 +355,13 @@ async function loadAccounts(){
   const {accounts}=await api('accounts');
   $('accounts').replaceChildren(...accounts.map(name=>{
    const button=document.createElement('button');button.className='alt';button.textContent=name;button.disabled=name===me;
-   button.onclick=()=>settingsAction(async()=>{await api('switch',{name});dialog.close();resetAccount();refresh();});
+   button.onclick=()=>settingsAction(async()=>{await voice.end(true);await api('switch',{name});dialog.close();resetAccount();refresh();});
    return button;
   }));
  });
 }
-$('addAccount').onclick=()=>{
- dialog.close();addingAccount=true;generation++;$('workspace').hidden=true;$('logout').hidden=true;
+$('addAccount').onclick=async()=>{
+ await voice.end(true);dialog.close();addingAccount=true;generation++;$('workspace').hidden=true;$('logout').hidden=true;
  $('auth').reset();$('loginCode').hidden=true;$('resendLogin').hidden=true;
  $('auth').hidden=false;$('cancelAdd').hidden=false;$('auth').elements.name.focus();
 };
@@ -362,7 +408,7 @@ async function inbox(account,stamp){
  let content='Новое сообщение';
  if(previews){
   if(latest.body.startsWith('uc2:')){
-   try{content=(await secureChat.decrypt(latest.body,account,target,sender,await getDevice())).slice(0,120);}
+   try{content=readText(await secureChat.decrypt(latest.body,account,target,sender,await getDevice())).text.slice(0,120);}
    catch{content='Зашифрованное сообщение';}
   }else content=latest.body||latest.filename||(latest.sticker||latest.encryptedAttachment==='sticker'?'Стикер':'Вложение');
  }
@@ -431,6 +477,11 @@ groupForm.onsubmit=async event=>{
   groupDialog.close();choose(room);
  }catch(err){$('groupError').textContent=err.message;$('groupError').hidden=false;}
 };
+const voice=createUnicornCalls({
+ api, encryptFor, getDevice,
+ identity:()=>({account:me,peer,group:!!selectedContact()?.isGroup}),
+ status,
+});
 refresh();
 setInterval(refresh,1500);
 

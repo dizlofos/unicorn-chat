@@ -29,6 +29,23 @@ const cookie=(key,value,age=604800)=>key+'='+value+'; Path=/; HttpOnly; SameSite
 const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|; )'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
 const deviceAccounts=device=>db.prepare(`SELECT DISTINCT s.name FROM device_sessions d JOIN sessions s ON s.token=d.token
  WHERE d.device=? AND s.expires>? ORDER BY s.name`).all(device,Date.now()).map(row=>row.name);
+const calls=new Map();
+const callFor=(name,id)=>[...calls.values()].find(call=>(!id||call.id===id)
+  &&(call.caller===name||call.callee===name)&&(id||call.phase!=='ended'));
+function sweepCalls(now){
+  for(const [id,call] of calls){
+    if(call.expires<=now||(call.phase==='active'&&now-Math.min(call.callerSeen,call.calleeSeen)>120000))calls.delete(id);
+  }
+}
+function iceServers(name){
+  const result=[{urls:process.env.RTC_STUN_URL||'stun:stun.cloudflare.com:3478'}];
+  const turnURL=process.env.RTC_TURN_URL, secret=process.env.RTC_TURN_SECRET;
+  if(turnURL&&secret){
+    const username=Math.floor(Date.now()/1000+3600)+':'+name;
+    result.push({urls:turnURL,username,credential:createHmac('sha1',secret).update(username).digest('base64')});
+  }
+  return result;
+}
 const mailKey=process.env.RESEND_API_KEY;
 const mailFrom=process.env.MAIL_FROM;
 const mailAvailable=!!(mailKey&&mailFrom);
@@ -107,6 +124,7 @@ const publicFiles=new Map([
   ['/manifest.webmanifest', ['manifest.webmanifest','application/manifest+json']],
   ['/sw.js', ['sw.js','text/javascript; charset=utf-8']],
   ['/secure-chat.js', ['secure-chat.js','text/javascript; charset=utf-8']],
+  ['/calls.js', ['calls.js','text/javascript; charset=utf-8']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
 ].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
 function validEnvelope(value,limit){
@@ -200,6 +218,42 @@ http.createServer(async(req,res)=>{
       const next=device&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE d.device=? AND s.expires>? LIMIT 1`).get(device,Date.now());
       res.setHeader('Set-Cookie',cookie('session',next?.token||'',next?604800:0));return reply({});
+    }
+    if(!post&&p==='/api/call-config')return reply({iceServers:iceServers(me)});
+    if(p==='/api/calls'){
+      const now=Date.now();
+      sweepCalls(now);
+      if(req.method==='GET'){
+        const id=url.searchParams.get('id');
+        const call=callFor(me,id);
+        if(call?.phase==='active')call[call.caller===me?'callerSeen':'calleeSeen']=now;
+        return reply({call:call||null});
+      }
+      if(post){
+        const {action,id,peer,signal}=await json(req,86000);
+        if(action==='start'){
+          if(typeof peer!=='string'||isGroup(peer))fail(400,'Звонки доступны в личных диалогах');
+          pair(me,peer);
+          if(!validEnvelope(signal,82000))fail(400,'Некорректный сигнал звонка');
+          if(calls.size>=1000||callFor(me)||callFor(peer))fail(409,'Один из участников уже занят звонком');
+          const call={id:randomBytes(16).toString('hex'),caller:me,callee:peer,phase:'ringing',offer:signal,expires:now+60000};
+          calls.set(call.id,call);
+          return reply({call});
+        }
+        if(typeof id!=='string'||!id)fail(400,'Звонок не указан');
+        const call=callFor(me,id);
+        if(!call)fail(404,'Звонок завершён');
+        if(action==='accept'&&call.callee===me&&call.phase==='ringing'){
+          if(!validEnvelope(signal,82000))fail(400,'Некорректный сигнал звонка');
+          call.phase='active';call.answer=signal;call.callerSeen=now;call.calleeSeen=now;call.expires=now+4*3600000;
+          return reply({call});
+        }
+        if(action==='end'){
+          call.phase='ended';call.expires=now+30000;delete call.offer;delete call.answer;
+          return reply({});
+        }
+        fail(409,'Звонок уже изменился');
+      }
     }
     if(post&&p==='/api/device-key'){
       const {x,y}=await json(req);
