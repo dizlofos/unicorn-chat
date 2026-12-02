@@ -123,6 +123,7 @@ function translatedLine(bubble,text,id){
   if(result===text)line.remove();else line.textContent=result;
  }).catch(()=>{line.textContent='Локальный перевод недоступен';});
 }
+$('reloadApp').onclick=()=>location.reload();
 function status(text=''){
  $('error').textContent=text;$('error').hidden=!text;
  $('callBrowser').hidden=true;
@@ -243,6 +244,7 @@ function renderContacts(){
  $('pinDialog').hidden=!peer;
  $('pinDialog').textContent=pinned.has(peer)?'★':'☆';
  $('pinDialog').setAttribute('aria-pressed',String(pinned.has(peer)));
+ $('openMedia').hidden=!peer;
  voice.updateButton();
 }
 
@@ -505,7 +507,7 @@ function voicePlayer(message,account,target){
  if(voicePlayers.has(message.id))return voicePlayers.get(message.id).node;
  const node=document.createElement('div');node.className='voice-message';
  const audio=document.createElement('audio');audio.controls=true;audio.preload='metadata';audio.hidden=true;
- const play=actionButton('Прослушать голосовое',async()=>{
+ const play=actionButton(message.encryptedAttachment==='music'?'Прослушать аудио':'Прослушать голосовое',async()=>{
   play.disabled=true;
   try{
    const file=await openAttachment(message,account,target);
@@ -549,8 +551,13 @@ function render(data){
   let editable=message.body&&!message.body.startsWith('uc2:')?{text:message.body,reply:null}:null;
   let preview=message.body||message.filename||(message.encryptedAttachment==='voice'?'Голосовое сообщение':message.sticker||message.encryptedAttachment==='sticker'?'Стикер':'Вложение');
   if(message.encryptedAttachment){
-   if(message.encryptedAttachment==='voice'){
+   if(message.encryptedAttachment==='voice'||message.encryptedAttachment==='music'){
     bubble.append(voicePlayer(message,account,target));
+   }else if(['image','video','circle','pdf'].includes(message.encryptedAttachment)){
+    const labels={image:'Открыть изображение',video:'Открыть видео',circle:'▶ Видеокружок',pdf:'Открыть PDF'};
+    const button=actionButton(labels[message.encryptedAttachment],()=>media.show(message));
+    button.className=message.encryptedAttachment==='circle'?'alt circle-video':'alt media-inline';
+    bubble.append(button);
    }else if(message.encryptedAttachment==='sticker'){
     const image=document.createElement('img');image.className='sticker-message';image.alt='Зашифрованный стикер';bubble.append(image);
     openAttachment(message,account,target).then(file=>{
@@ -698,7 +705,7 @@ function choose(name){
  generation++;peer=name;rendered='';latestShown=0;
  resetMessageActions();
  $('workspace').classList.toggle('selected',!!name);
- clearVoicePlayers();voiceNotes.close();emojiPicker.close();$('messages').replaceChildren();games.render(null);
+ clearVoicePlayers();media.close();voiceNotes.close();emojiPicker.close();$('messages').replaceChildren();games.render(null);
  $('compose').hidden=!name;$('start').disabled=!name;
  const saved=drafts.get(name);
  draft.value=saved?.text||'';setReply(saved?.reply||null);
@@ -767,7 +774,7 @@ $('file').onchange=event=>{
  const file=event.target.files[0], target=peer, account=me;event.target.value='';
  if(!file)return;
  if(file.size>8*1024*1024)return status('Максимальный размер файла — 8 МБ');
- act(()=>sendAttachment(file,'file',target,account));
+ media.previewSend(file,async()=>{await sendAttachment(file,unicornMediaKind(file),target,account);refresh();});
 };
 const dialog=$('settingsDialog'), security=$('security');
 function settingsStatus(text=''){
@@ -1020,10 +1027,19 @@ async function loadStickers(manage=false){
  }));
  if(!stickers.length)stickerStatus(manage?'stickStatus':'stickerStatus','В этом паке пока нет стикеров.');
 }
+function showExpressiveTab(stickers){
+ $('emojiGrid').hidden=stickers;$('stickerPane').hidden=!stickers;
+ $('selectEmoji').setAttribute('aria-pressed',String(!stickers));
+ $('selectStickers').setAttribute('aria-pressed',String(stickers));
+ if(stickers)stickerAction('stickerStatus',async()=>{
+  await loadPacks();selectPacks($('sendPack'),packs[0]?.id||'',true);await loadStickers();
+ });
+}
 $('stickerButton').onclick=()=>{
- stickerDialog.showModal();
- stickerAction('stickerStatus',async()=>{await loadPacks();selectPacks($('sendPack'),packs[0]?.id||'',true);await loadStickers();});
+ emojiPicker.remember();showExpressiveTab(false);stickerDialog.showModal();
 };
+$('selectEmoji').onclick=()=>showExpressiveTab(false);
+$('selectStickers').onclick=()=>showExpressiveTab(true);
 $('closeStickers').onclick=()=>stickerDialog.close();
 $('sendPack').onchange=()=>stickerAction('stickerStatus',loadStickers);
 $('stickBot').onclick=()=>{
@@ -1121,9 +1137,10 @@ const voice=createUnicornCalls({
 const emojiPicker=createUnicornEmojiPicker({draft});
 const voiceNotes=createVoiceNotes({
  identity:()=>({account:me,peer}),canRecord:()=>!voice.inUse(),status,
- send:async(file,target,account,metadata)=>{await sendAttachment(file,'voice',target,account,metadata);refresh();},
+ send:async(file,target,account,metadata,kind)=>{await sendAttachment(file,kind,target,account,metadata);refresh();},
  onChange:()=>voice.updateButton(),
 });
+const media=createUnicornMedia({identity:()=>({account:me,peer}),api,route,getDevice,openAttachment,downloadFile,status});
 voiceNotes.update();
 refresh();
 setInterval(refresh,1500);

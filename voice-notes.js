@@ -2,11 +2,10 @@
 
 window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
  const el=id=>document.getElementById(id);
- const dialog=el('voiceNote'), preview=el('voiceNotePreview');
+ const dialog=el('voiceNote'), audio=el('voiceNotePreview'), video=el('videoNotePreview');
  const supported=()=>typeof MediaRecorder==='function'&&Boolean(navigator.mediaDevices?.getUserMedia);
- const limit=3*1024*1024,maxSeconds=120;
  let run=0,stream=null,recorder=null,file=null,url=null,ticker=null,started=0,duration=0,busy=false;
- const elapsed=()=>Math.min(maxSeconds,Math.floor((Date.now()-started)/1000));
+ const elapsed=()=>Math.floor((Date.now()-started)/1000);
  const clock=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
  function inputReleased(){
   if(!stream)return;
@@ -15,7 +14,7 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
   window.unicornNativeAudio?.(false);
  }
  function update(){
-  el('voiceNoteButton').hidden=!supported();
+  el('voiceNoteButton').hidden=!supported();el('videoNoteButton').hidden=!supported();
   onChange();
  }
  function reset(){
@@ -25,29 +24,34 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
   recorder=null;inputReleased();
   if(capturePending)window.unicornNativeAudio?.(false);
   if(url)URL.revokeObjectURL(url);
-  preview.removeAttribute('src');preview.hidden=true;
+  for(const player of [audio,video]){player.pause();player.srcObject=null;player.removeAttribute('src');player.hidden=true;}
   url=null;file=null;busy=false;
   el('stopVoiceNote').hidden=true;el('sendVoiceNote').hidden=true;
   el('sendVoiceNote').disabled=false;el('cancelVoiceNote').disabled=false;
   update();
  }
- async function start(){
+ async function start(circular){
   if(!supported()||busy||dialog.open)return;
   if(!canRecord()){status('Сначала завершите звонок.');return;}
+  const maxSeconds=circular?30:120, limit=(circular?5:3)*1024*1024, preview=circular?video:audio;
   const {account,peer}=identity();
   if(!account||!peer)return;
   const stamp=++run;
   busy=true;update();dialog.showModal();
-  el('voiceNoteStatus').textContent='Подключаем микрофон…';
+  el('voiceNoteTitle').textContent=circular?'Видеокружок':'Голосовое сообщение';
+  el('voiceNoteStatus').textContent=circular?'Подключаем камеру и микрофон…':'Подключаем микрофон…';
   try{
    await window.unicornNativeAudio?.(true);
    if(stamp!==run)return;
-   const media=await captureUnicornMicrophone(()=>stamp===run);
+   const media=circular?await navigator.mediaDevices.getUserMedia({audio:true,
+    video:{facingMode:{ideal:'user'},width:{ideal:480},height:{ideal:480},frameRate:{ideal:24}}})
+    :await captureUnicornMicrophone(()=>stamp===run);
    if(stamp!==run){for(const track of media.getTracks())track.stop();return;}
    stream=media;
-   const mime=['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4']
-    .find(type=>MediaRecorder.isTypeSupported(type));
-   recorder=new MediaRecorder(media,mime?{mimeType:mime,audioBitsPerSecond:64000}:undefined);
+   const options=circular?['video/webm;codecs=vp8,opus','video/mp4']:['audio/webm;codecs=opus','audio/ogg;codecs=opus','audio/mp4'];
+   const mime=options.find(type=>MediaRecorder.isTypeSupported(type));
+   recorder=new MediaRecorder(media,{...(mime?{mimeType:mime}:{}),audioBitsPerSecond:64000,...(circular?{videoBitsPerSecond:720000}:{})});
+   if(circular){video.muted=true;video.controls=false;video.srcObject=media;video.hidden=false;video.play().catch(()=>{});}
    const chunks=[];let size=0;
    recorder.ondataavailable=event=>{
     if(stamp!==run||!event.data.size)return;
@@ -64,18 +68,19 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
    recorder.onstop=()=>{
     if(stamp!==run)return;
     clearInterval(ticker);inputReleased();
+    if(circular){video.pause();video.srcObject=null;video.hidden=true;}
     busy=false;update();
     el('stopVoiceNote').hidden=true;
     if(!size||size>limit){
      el('voiceNoteStatus').textContent=size>limit?'Запись слишком большая. Попробуйте записать короче.':'Запись пустая.';
      return;
     }
-    const type=recorder.mimeType||chunks[0]?.type||'audio/webm';
-    const ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';
-    duration=elapsed();
-    file=new File(chunks,'Голосовое.'+ext,{type});
-    url=URL.createObjectURL(file);preview.src=url;preview.hidden=false;
-    el('voiceNoteStatus').textContent='Голосовое сообщение · '+clock(duration);
+    const type=recorder.mimeType||chunks[0]?.type||(circular?'video/webm':'audio/webm');
+    const ext=type.includes('mp4')?(circular?'mp4':'m4a'):type.includes('ogg')?'ogg':'webm';
+    duration=Math.min(maxSeconds,elapsed());
+    file=new File(chunks,(circular?'Видеокружок.':'Голосовое.')+ext,{type});
+    url=URL.createObjectURL(file);preview.src=url;preview.muted=false;preview.controls=true;preview.hidden=false;
+    el('voiceNoteStatus').textContent=(circular?'Видеокружок · ':'Голосовое сообщение · ')+clock(duration);
     el('sendVoiceNote').hidden=false;
    };
    recorder.start(250);started=Date.now();
@@ -89,17 +94,18 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
     if(!file||stamp!==run)return;
     if(identity().account!==account||identity().peer!==peer){dialog.close();return;}
     el('sendVoiceNote').disabled=el('cancelVoiceNote').disabled=true;
-    try{await send(file,peer,account,{duration});dialog.close();}
+    try{await send(file,peer,account,{duration},circular?'circle':'voice');dialog.close();}
     catch(error){el('voiceNoteStatus').textContent=error.message;}
     finally{el('sendVoiceNote').disabled=el('cancelVoiceNote').disabled=false;}
    };
   }catch(error){
    if(stamp!==run)return;
    inputReleased();window.unicornNativeAudio?.(false);
-   busy=false;update();el('voiceNoteStatus').textContent=error.message;
+   busy=false;update();el('voiceNoteStatus').textContent=circular?'Не удалось включить камеру или микрофон. Проверьте разрешения.':error.message;
   }
  }
- el('voiceNoteButton').onclick=start;
+ el('voiceNoteButton').onclick=()=>start(false);
+ el('videoNoteButton').onclick=()=>start(true);
  el('stopVoiceNote').onclick=()=>{if(recorder?.state==='recording')recorder.stop();};
  el('cancelVoiceNote').onclick=()=>dialog.close();
  dialog.addEventListener('cancel',event=>{if(el('cancelVoiceNote').disabled)event.preventDefault();});
@@ -109,7 +115,7 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
 };
 
 window.createUnicornEmojiPicker=({draft})=>{
- const dialog=document.getElementById('emojiPicker'), grid=document.getElementById('emojiGrid');
+ const dialog=document.getElementById('stickerDialog'), grid=document.getElementById('emojiGrid');
  const values=['😀','😂','🥰','😍','🤩','😎','😊','🙃','😉','😅','😭','😢','😤','😴','🤔','😮','🤯','🤗','🫶','❤️','💜','💖','🔥','👏','👍','👎','🙏','✅','✨','🎉','🦄','🐱','🐶','🐸','🌈','🌙','🌸','🍕','☕','🎮'];
  let start=0,end=0;
  const choose=emoji=>{
@@ -121,9 +127,8 @@ window.createUnicornEmojiPicker=({draft})=>{
   const button=document.createElement('button');button.type='button';button.className='alt';button.textContent=emoji;
   button.setAttribute('aria-label','Вставить '+emoji);button.onclick=()=>choose(emoji);grid.append(button);
  }
- document.getElementById('emojiButton').onclick=()=>{
-  start=draft.selectionStart??draft.value.length;end=draft.selectionEnd??start;dialog.showModal();
+ return {
+  remember:()=>{start=draft.selectionStart??draft.value.length;end=draft.selectionEnd??start;},
+  close:()=>{if(dialog.open)dialog.close();},
  };
- document.getElementById('closeEmoji').onclick=()=>dialog.close();
- return {close:()=>{if(dialog.open)dialog.close();}};
 };

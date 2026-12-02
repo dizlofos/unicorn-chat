@@ -112,7 +112,7 @@ window.secureChat=(()=>{
   if(split<0||split>4096)throw new Error('Вложение повреждено');
   const {name,type,forwarded,duration}=JSON.parse(decode.decode(data.subarray(0,split)));
   const baseType=typeof type==='string'?type.split(';')[0]:'';
-  const safeType=['image/jpeg','image/webp','image/png','audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/aac'].includes(baseType)
+  const safeType=['image/jpeg','image/webp','image/png','audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/aac','audio/flac','audio/x-m4a','video/webm','video/mp4','video/quicktime','image/gif','image/avif','application/pdf'].includes(baseType)
    ?baseType:'application/octet-stream';
   const file=new File([data.subarray(split+1)],typeof name==='string'&&name?name:'UnicornChat',{type:safeType});
   return Object.assign(file,{forwarded:typeof forwarded==='string'?forwarded.slice(0,60):null,

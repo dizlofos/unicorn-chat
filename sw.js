@@ -4,10 +4,11 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.mode !== 'navigate' || new URL(request.url).pathname !== '/') return;
-  event.respondWith(fetch(request).catch(() => new Response(
-    '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Unicorn Chat</title><h1>🦄 Unicorn Chat</h1><p>Нет связи с сервером. Проверьте интернет и обновите страницу.</p><a href="/">Повторить</a></html>',
-    {headers:{'Content-Type':'text/html; charset=utf-8'}}
-  )));
+  const unavailable=()=>new Response(
+    '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Unicorn Chat</title><h1>🦄 Unicorn Chat</h1><p>Нет связи с сервером.</p><form><button>Перезагрузить приложение</button></form></html>',
+    {headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}}
+  );
+  event.respondWith(fetch(request).then(response=>response.status>=500?unavailable():response).catch(unavailable));
 });
 self.addEventListener('notificationclick',event=>{
  event.notification.close();

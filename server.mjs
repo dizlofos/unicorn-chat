@@ -186,6 +186,7 @@ const publicFiles=new Map([
   ['/secure-chat.js', ['secure-chat.js','text/javascript; charset=utf-8']],
   ['/calls.js', ['calls.js','text/javascript; charset=utf-8']],
   ['/voice-notes.js', ['voice-notes.js','text/javascript; charset=utf-8']],
+  ['/media.js', ['media.js','text/javascript; charset=utf-8']],
   ['/chat.css', ['chat.css','text/css; charset=utf-8']],
   ['/extras.js', ['extras.js','text/javascript; charset=utf-8']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
@@ -626,20 +627,24 @@ http.createServer(async(req,res)=>{
       }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({});
     }
-    if(!post&&p==='/api/chat'){
+    if(!post&&(p==='/api/chat'||p==='/api/media')){
+      const media=p==='/api/media';
       const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
       const order=' ORDER BY id DESC LIMIT 100';
-      const messages=db.prepare(fields+inChat+order).all(...chatArgs).reverse();
+      const before=Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER;
+      const selection=" AND id<? AND (filename IS NOT NULL OR EXISTS(SELECT 1 FROM encrypted_attachments e WHERE e.message=messages.id AND e.kind<>'sticker')) ORDER BY id DESC LIMIT 25";
+      const messages=media?db.prepare(fields+inChat+selection).all(...chatArgs,before)
+        :db.prepare(fields+inChat+order).all(...chatArgs).reverse();
       const latest=messages.at(-1)?.id||0;
       const focus=Number(url.searchParams.get('message'));
       const pinned=db.prepare('SELECT message FROM message_pins WHERE chat=?').get(chatKey)?.message||null;
-      for(const id of new Set([focus,pinned])){
+      for(const id of (media?[]:new Set([focus,pinned]))){
         if(!Number.isSafeInteger(id)||id<1||messages.some(message=>message.id===id))continue;
         const older=db.prepare(fields+'id=? AND '+inChat).get(id,...chatArgs);
         if(older)messages.push(older);
       }
-      messages.sort((a,b)=>a.id-b.id);
-      if(messages.length){
+      if(!media)messages.sort((a,b)=>a.id-b.id);
+      if(!media&&messages.length){
         const byId=new Map(messages.map(message=>[message.id,message]));
         const rows=db.prepare(`SELECT message,emoji,COUNT(*) AS count,MAX(account=?) AS mine
           FROM message_reactions WHERE message IN (${messages.map(()=>'?').join(',')})
@@ -666,6 +671,7 @@ http.createServer(async(req,res)=>{
           if(found)message.share={sender:JSON.parse(found.public_key),box:[found.recipient,found.nonce,found.box]};
         }
       }
+      if(media)return reply({messages,next:messages.length===25?messages.at(-1).id:null});
       const game=group?null:presentGame(currentGame(me,peer),me);
       return reply({messages,game,latest,pinned,readByPeer});
     }
@@ -685,7 +691,7 @@ http.createServer(async(req,res)=>{
     if(post&&p==='/api/upload'){
       touchPresence.run(me,Date.now());
       const kind=url.searchParams.get('kind');
-      if(!['file','sticker','voice'].includes(kind))fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
+      if(!['file','sticker','voice','circle','image','music','pdf','video'].includes(kind))fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
       const file=await body(req,kind==='sticker'?1024*1024:kind==='voice'?7*1024*1024:16*1024*1024);
       const encoded=file.toString('utf8');
       if(!validEnvelope(encoded,file.length))fail(400,'Некорректное зашифрованное вложение');
