@@ -60,7 +60,7 @@ window.secureChat=(()=>{
  }
  async function encrypt(payload,me,peer,own,participants){
   const {users,keys}=participants;
-  if(users.some(name=>!keys.some(key=>key.name===name)))
+  if(!peer.startsWith('#')&&users.some(name=>!keys.some(key=>key.name===name)))
    throw new Error('Каждому участнику нужно открыть обновлённый чат хотя бы один раз');
   if(!keys.some(key=>key.id===own.id))throw new Error('Ключ этого устройства ещё не зарегистрирован');
   const messageKey=random(32), iv=random(12);
@@ -76,16 +76,30 @@ window.secureChat=(()=>{
   const {x,y}=own.publicKey;
   return 'uc2:'+b64(encode.encode(JSON.stringify({iv:b64(iv),data:b64(data),sender:{kty:'EC',crv:'P-256',x,y},boxes})));
  }
- async function decryptBytes(envelope,me,peer,sender,own){
-  const parsed=JSON.parse(decode.decode(bytes(envelope.slice(4))));
-  const box=parsed.boxes.find(entry=>entry[0]===own.id);
-  if(!box)throw new Error('Нет ключа для этого устройства');
+ async function unpackKey(parsed,me,peer,sender,own,share){
+  const original=parsed.boxes.find(entry=>entry[0]===own.id);
+  const box=original||share?.box;
+  if(!box||box[0]!==own.id)throw new Error('Нет ключа для этого устройства');
   const [id,nonce,wrapped]=box, iv=bytes(parsed.iv);
   const aad=encode.encode('UnicornChat v2'+context(me,peer)+JSON.stringify(sender));
-  const wrap=await wrappingKey(own.privateKey,parsed.sender,iv,encode.encode('UnicornChat key v2:'+id));
+  const wrap=await wrappingKey(own.privateKey,original?parsed.sender:share.sender,iv,encode.encode('UnicornChat key v2:'+id));
   const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(nonce),additionalData:aad},wrap,bytes(wrapped));
+  return {raw,iv,aad};
+ }
+ const parse=envelope=>JSON.parse(decode.decode(bytes(envelope.slice(4))));
+ async function decryptBytes(envelope,me,peer,sender,own,share){
+  const parsed=parse(envelope);
+  const {raw,iv,aad}=await unpackKey(parsed,me,peer,sender,own,share);
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
   return new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:aad},key,bytes(parsed.data)));
+ }
+ async function shareKeys(envelope,me,peer,sender,own,receivers){
+  const {raw,iv,aad}=await unpackKey(parse(envelope),me,peer,sender,own);
+  return Promise.all(receivers.map(async receiver=>{
+   const nonce=random(12);
+   const wrap=await wrappingKey(own.privateKey,receiver.publicKey,iv,encode.encode('UnicornChat key v2:'+receiver.id));
+   return [receiver.id,b64(nonce),b64(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,additionalData:aad},wrap,raw))];
+  }));
  }
  async function decrypt(...args){return decode.decode(await decryptBytes(...args));}
  async function packFile(file){
@@ -100,5 +114,5 @@ window.secureChat=(()=>{
   const safeType=['image/jpeg','image/webp','image/png'].includes(type)?type:'application/octet-stream';
   return new File([data.subarray(split+1)],typeof name==='string'&&name?name:'UnicornChat', {type:safeType});
  }
- return {device,encrypt,decrypt,packFile,unpackFile};
+ return {device,encrypt,decrypt,packFile,unpackFile,shareKeys};
 })();

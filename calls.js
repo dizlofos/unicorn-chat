@@ -61,7 +61,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   return rtc;
  }
  function other(){
-  return current?.caller===owner?current.callee:current?.caller||'';
+  return current?.caller===owner?(current.calleeNick||current.callee):(current?.callerNick||current?.caller||'');
  }
  async function gather(rtc,description){
   await rtc.setLocalDescription(description);
@@ -80,11 +80,11 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
  }
  async function start(){
   if(!supported()||busy||current)return;
-  const {account,peer,group}=identity();
+  const {account,peer,label,group}=identity();
   if(!account||!peer||group)return;
   busy=true;owner=account;
   const stamp=++revision;
-  show('Звонок с '+peer,'Подключаем микрофон…');
+  show('Звонок с '+label,'Подключаем микрофон…');
   try{
    const rtc=await prepare(stamp);
    const payload=await gather(rtc,await rtc.createOffer());
@@ -95,13 +95,13 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
     if(identity().account===account)await api('calls',{action:'end',id:call.id}).catch(()=>{});
     return;
    }
-   current=call;busy=false;show('Звонок с '+peer,'Ожидаем ответа…');
+   current=call;busy=false;show('Звонок с '+label,'Ожидаем ответа…');
   }catch(error){if(stamp===revision){reset();status(error.message);}}
  }
  async function accept(){
   if(!current||busy||current.callee!==owner)return;
   const incoming=current, account=owner, stamp=revision;
-  busy=true;show('Звонок от '+incoming.caller,'Подключаем микрофон…');
+  busy=true;show('Звонок от '+(incoming.callerNick||incoming.caller),'Подключаем микрофон…');
   try{
    const rtc=await prepare(stamp);
    await rtc.setRemoteDescription(await unpack(incoming.offer,account,incoming.caller,incoming.caller));
@@ -110,7 +110,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    if(stamp!==revision)return;
    const {call}=await api('calls',{action:'accept',id:incoming.id,signal});
    if(stamp!==revision)return;
-   current=call;busy=false;show('Звонок с '+incoming.caller,rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
+   current=call;busy=false;show('Звонок с '+(incoming.callerNick||incoming.caller),rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
   }catch(error){if(stamp===revision){status(error.message);await end(true);}}
  }
  async function poll(){
@@ -131,7 +131,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    if(!current){
     if(call.callee!==account||call.phase!=='ringing')return;
     current=call;owner=account;
-    show('Звонок от '+call.caller,'Входящий аудиозвонок',true);return;
+    show('Звонок от '+(call.callerNick||call.caller),'Входящий аудиозвонок',true);return;
    }
    if(call.phase==='active'&&current.phase==='ringing'&&call.caller===account&&connection){
     const rtc=connection;
@@ -139,7 +139,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
     if(stamp!==revision)return;
     await rtc.setRemoteDescription(answer);
     if(stamp!==revision)return;
-    current=call;show('Звонок с '+call.callee,rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
+    current=call;show('Звонок с '+(call.calleeNick||call.callee),rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
    }
   }catch(error){
    if(stamp===revision&&current&&error.status!==401&&connection?.signalingState==='have-local-offer'){

@@ -24,6 +24,36 @@ CREATE TABLE IF NOT EXISTS stickers(id INTEGER PRIMARY KEY AUTOINCREMENT, owner 
 CREATE TABLE IF NOT EXISTS sticker_messages(message INTEGER PRIMARY KEY, mime TEXT);
 CREATE TABLE IF NOT EXISTS encrypted_attachments(message INTEGER PRIMARY KEY, kind TEXT);
 CREATE INDEX IF NOT EXISTS message_inbox ON messages(recipient,id);`);
+db.exec(`CREATE TABLE IF NOT EXISTS identities(account TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, nickname TEXT NOT NULL, changed INTEGER NOT NULL DEFAULT 0);
+INSERT OR IGNORE INTO identities(account,username,nickname) SELECT name,name,name FROM users;
+CREATE TABLE IF NOT EXISTS contacts(owner TEXT, target TEXT, PRIMARY KEY(owner,target));`);
+db.exec(`CREATE TABLE IF NOT EXISTS group_key_sets(message INTEGER PRIMARY KEY, keys TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS group_key_shares(message INTEGER, recipient TEXT, source TEXT, nonce TEXT, box TEXT,
+ PRIMARY KEY(message,recipient));`);
+const keyId=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+function envelopeKeys(value){
+  try{
+    const envelope=JSON.parse(Buffer.from(value.slice(4),'base64url').toString('utf8'));
+    if(!Array.isArray(envelope.boxes)||envelope.boxes.length>248)throw new Error();
+    const ids=envelope.boxes.map(box=>box?.[0]);
+    if(!ids.length||!ids.every(keyId))throw new Error();
+    return ids;
+  }catch{fail(400,'Некорректный набор ключей сообщения');}
+}
+const renamePeriod=30*24*3600000;
+const validUsername=value=>typeof value==='string'&&/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(value);
+const identity=name=>db.prepare('SELECT username,nickname,changed FROM identities WHERE account=?').get(name);
+function publicProfile(name){
+  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar
+    FROM identities i LEFT JOIN profiles p ON p.name=i.account WHERE i.account=?`).get(name);
+}
+function knows(me,target){
+  const current=callFor(me);
+  return me===target||(current&&(current.caller===target||current.callee===target))||db.prepare(`SELECT 1 WHERE EXISTS(SELECT 1 FROM contacts WHERE owner=? AND target=?)
+    OR EXISTS(SELECT 1 FROM messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?))
+    OR EXISTS(SELECT 1 FROM group_members a JOIN group_members b ON a.room=b.room WHERE a.name=? AND b.name=?)`)
+    .get(me,target,me,target,target,me,me,target);
+}
 const secure=process.env.SECURE_COOKIE==='1'?'; Secure':'';
 const cookie=(key,value,age=604800)=>key+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure;
 const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|; )'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
@@ -148,7 +178,7 @@ function pair(me,peer){
     if(!member(peer,me))fail(404,'Группа не найдена');
     return;
   }
-  if(typeof peer!=='string'||peer===me||!db.prepare('SELECT 1 FROM users WHERE name=?').get(peer))fail(404,'Собеседник не найден');
+  if(typeof peer!=='string'||peer===me||!db.prepare('SELECT 1 FROM users WHERE name=?').get(peer)||!knows(me,peer))fail(404,'Собеседник не найден');
 }
 http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -170,14 +200,21 @@ http.createServer(async(req,res)=>{
       const quota=attempts.get(ip)||{count:0,until:now+60000};
       if(++quota.count>40)fail(429,'Слишком много попыток. Попробуйте через минуту.');
       attempts.set(ip,quota);
-      const {name,password,code}=await json(req);
-      if(typeof name!=='string'||!/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(name)||typeof password!=='string'||password.length<8||password.length>128)fail(400,'Имя: 3–24 символа. Пароль: 8–128 символов.');
-      const user=db.prepare('SELECT salt,hash FROM users WHERE name=?').get(name);
+      const {name:username,password,code}=await json(req);
+      if(!validUsername(username)||typeof password!=='string'||password.length<8||password.length>128)fail(400,'Имя: 3–24 символа. Пароль: 8–128 символов.');
+      const user=db.prepare('SELECT u.name,u.salt,u.hash FROM users u JOIN identities i ON i.account=u.name WHERE i.username=?').get(username);
+      let name=user?.name;
       const salt=user?.salt||randomBytes(16).toString('hex');
       const hash=scryptSync(password,salt,64);
       if(p.endsWith('register')){
         if(user)fail(409,'Это имя уже занято');
-        db.prepare('INSERT INTO users VALUES(?,?,?)').run(name,salt,hash);
+        name=db.prepare('SELECT 1 FROM users WHERE name=?').get(username)?'@'+randomBytes(16).toString('hex'):username;
+        db.exec('BEGIN');
+        try{
+          db.prepare('INSERT INTO users VALUES(?,?,?)').run(name,salt,hash);
+          db.prepare('INSERT INTO identities(account,username,nickname) VALUES(?,?,?)').run(name,username,username);
+          db.exec('COMMIT');
+        }catch(error){db.exec('ROLLBACK');throw error;}
       }else if(!user||!timingSafeEqual(hash,user.hash))fail(401,'Неверное имя или пароль');
       const email=emailFactor(name), settings=profile(name);
       if(email){
@@ -203,7 +240,7 @@ http.createServer(async(req,res)=>{
       return reply({name});
     }
     if(!me)fail(401,'Войдите в аккаунт');
-    if(!post&&p==='/api/accounts')return reply({accounts:device?deviceAccounts(device):[me]});
+    if(!post&&p==='/api/accounts')return reply({accounts:(device?deviceAccounts(device):[me]).map(publicProfile)});
     if(post&&p==='/api/switch'){
       const {name}=await json(req);
       const target=device&&typeof name==='string'&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
@@ -236,7 +273,7 @@ http.createServer(async(req,res)=>{
           pair(me,peer);
           if(!validEnvelope(signal,82000))fail(400,'Некорректный сигнал звонка');
           if(calls.size>=1000||callFor(me)||callFor(peer))fail(409,'Один из участников уже занят звонком');
-          const call={id:randomBytes(16).toString('hex'),caller:me,callee:peer,phase:'ringing',offer:signal,expires:now+60000};
+          const call={id:randomBytes(16).toString('hex'),caller:me,callee:peer,callerNick:identity(me).nickname,calleeNick:identity(peer).nickname,phase:'ringing',offer:signal,expires:now+60000};
           calls.set(call.id,call);
           return reply({call});
         }
@@ -272,7 +309,7 @@ http.createServer(async(req,res)=>{
       if(!label||label.length>60||!Array.isArray(members)||members.length>30)fail(400,'Введите название и выберите до 30 участников');
       const names=[...new Set(members)];
       if(!names.length)fail(400,'Выберите хотя бы одного участника');
-      for(const name of names)pair(me,name);
+      for(const name of names){pair(me,name);if(!knows(me,name))fail(404,'Сначала найдите участника в поиске');}
       if(names.some(isGroup))fail(400,'Выберите пользователей для группы');
       const count=db.prepare('SELECT COUNT(*) AS n FROM groups_chat WHERE owner=?').get(me).n;
       if(count>=25)fail(413,'Можно создать до 25 групп');
@@ -287,18 +324,56 @@ http.createServer(async(req,res)=>{
       }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({room});
     }
+    if(!post&&p==='/api/search'){
+      const term=(url.searchParams.get('username')||'').trim().replace(/^@/,'');
+      if(!validUsername(term))return reply({person:null});
+      const match=db.prepare('SELECT account FROM identities WHERE username=?').get(term);
+      const person=match&&match.account!==me?publicProfile(match.account):null;
+      if(person&&!knows(me,person.name))person.avatar=false;
+      return reply({person});
+    }
+    if(!post&&p==='/api/profile'){
+      const target=url.searchParams.get('name')||me;
+      const person=knows(me,target)&&publicProfile(target);
+      if(!person)fail(404,'Профиль не найден');
+      return reply({person});
+    }
+    if(post&&p==='/api/contact'){
+      const {username}=await json(req);
+      const match=typeof username==='string'&&db.prepare('SELECT account FROM identities WHERE username=?').get(username);
+      if(!match||match.account===me)fail(404,'Аккаунт не найден');
+      db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)').run(me,match.account);
+      return reply({person:publicProfile(match.account)});
+    }
+    if(post&&p==='/api/profile'){
+      const {username,nickname}=await json(req), now=Date.now();
+      const display=typeof nickname==='string'?nickname.trim():'';
+      if(!validUsername(username)||!display||display.length>48||/[\x00-\x1f\x7f]/.test(display))fail(400,'Имя пользователя: 3–24 символа. Ник: 1–48 символов.');
+      const current=identity(me), changed=username!==current.username;
+      if(changed&&current.changed&&now-current.changed<renamePeriod)
+        fail(409,'Следующая смена имени пользователя доступна '+new Date(current.changed+renamePeriod).toISOString().slice(0,10));
+      if(changed&&db.prepare('SELECT 1 FROM identities WHERE username=?').get(username))fail(409,'Это имя пользователя уже занято');
+      db.prepare('UPDATE identities SET username=?,nickname=?,changed=? WHERE account=?').run(username,display,changed?now:current.changed,me);
+      return reply({person:publicProfile(me)});
+    }
     if(!post&&p==='/api/people'){
-      const people=db.prepare(`SELECT u.name, p.avatar IS NOT NULL AS avatar,
-        (SELECT MAX(m.id) FROM messages m WHERE (m.sender=u.name AND m.recipient=?) OR (m.sender=? AND m.recipient=u.name)) AS latest
-        FROM users u LEFT JOIN profiles p ON p.name=u.name WHERE u.name<>? ORDER BY latest DESC, u.name`).all(me,me,me);
+      const people=db.prepare(`WITH visible(name) AS (
+        SELECT target FROM contacts WHERE owner=? UNION
+        SELECT recipient FROM messages WHERE sender=? UNION
+        SELECT sender FROM messages WHERE recipient=?
+      )
+      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,
+        (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest
+      FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account WHERE i.account<>?`).all(me,me,me,me,me,me);
       const rooms=db.prepare(`SELECT gm.room AS name,g.title,1 AS isGroup,
         (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest
         FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id WHERE gm.name=?`).all(me);
       const mine=profile(me);
-      return reply({me,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
+      return reply({me,self:publicProfile(me),people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
     }
     if(!post&&p==='/api/avatar'){
-      const image=db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(url.searchParams.get('name'));
+      const target=url.searchParams.get('name');
+      const image=target&&knows(me,target)&&db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(target);
       if(!image?.avatar)fail(404,'Аватар отсутствует');
       res.writeHead(200,{'Content-Type':image.mime});return res.end(image.avatar);
     }
@@ -347,7 +422,7 @@ http.createServer(async(req,res)=>{
       if(after===null)return reply({cursor:db.prepare('SELECT COALESCE(MAX(m.id),0) AS id FROM messages m WHERE '+inbox).get(me,me,me).id});
       const cursor=Number(after);
       if(!Number.isSafeInteger(cursor)||cursor<0)fail(400,'Некорректный курсор');
-      return reply({messages:db.prepare(`SELECT m.id,m.sender,m.recipient,
+      return reply({messages:db.prepare(`SELECT m.id,m.sender,m.recipient,(SELECT nickname FROM identities WHERE account=m.sender) AS senderNick,
         CASE WHEN m.body LIKE 'uc2:%' THEN m.body ELSE substr(m.body,1,120) END AS body,m.filename,
         (SELECT kind FROM encrypted_attachments WHERE message=m.id) AS encryptedAttachment,
         EXISTS(SELECT 1 FROM sticker_messages WHERE message=m.id) AS sticker
@@ -397,31 +472,77 @@ http.createServer(async(req,res)=>{
       const keys=db.prepare('SELECT id,name,public_key FROM device_keys WHERE name IN ('+users.map(()=>'?').join(',')+') ORDER BY id').all(...users);
       return reply({users,keys:keys.map(row=>({id:row.id,name:row.name,publicKey:JSON.parse(row.public_key)}))});
     }
+    if(post&&p==='/api/group-share'&&group){
+      const {id,source,boxes}=await json(req,86000);
+      if(!Number.isSafeInteger(id)||!keyId(source)||!Array.isArray(boxes)||boxes.length>248)fail(400,'Некорректные ключи');
+      const original=db.prepare(`SELECT k.keys AS ids FROM group_key_sets k JOIN messages m ON m.id=k.message
+        WHERE m.id=? AND m.recipient=?`).get(id,peer);
+      const old=original&&JSON.parse(original.ids);
+      if(!old?.includes(source)||!db.prepare('SELECT 1 FROM device_keys WHERE id=? AND name=?').get(source,me))fail(403,'Ключ сообщения недоступен');
+      const eligible=new Set(db.prepare(`SELECT d.id FROM device_keys d JOIN group_members g ON g.name=d.name WHERE g.room=?`).all(peer).map(row=>row.id));
+      for(const entry of boxes){
+        if(!Array.isArray(entry)||entry.length!==3||!eligible.has(entry[0])||old.includes(entry[0])
+          ||typeof entry[1]!=='string'||!/^[-_A-Za-z0-9]{16}$/.test(entry[1])
+          ||typeof entry[2]!=='string'||!/^[-_A-Za-z0-9]{64}$/.test(entry[2]))fail(400,'Некорректный ключ устройства');
+      }
+      const insert=db.prepare('INSERT OR IGNORE INTO group_key_shares VALUES(?,?,?,?,?)');
+      db.exec('BEGIN');
+      try{
+        for(const [target,nonce,box] of boxes)insert.run(id,target,source,nonce,box);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({});
+    }
     if(!post&&p==='/api/chat'){
-      const fields='SELECT id,sender,body,filename,created,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
+      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
       const order=' ORDER BY id DESC LIMIT 100';
       const messages=(group?db.prepare(fields+'recipient=?'+order).all(peer)
         :db.prepare(fields+'(sender=? AND recipient=?) OR (sender=? AND recipient=?)'+order).all(me,peer,peer,me)).reverse();
+      if(group){
+        const device=url.searchParams.get('device');
+        const own=keyId(device)&&db.prepare('SELECT 1 FROM device_keys WHERE id=? AND name=?').get(device,me);
+        const initial=db.prepare('SELECT keys FROM group_key_sets WHERE message=?');
+        const shares=db.prepare('SELECT recipient FROM group_key_shares WHERE message=?');
+        const share=db.prepare(`SELECT s.recipient,s.nonce,s.box,d.public_key FROM group_key_shares s
+          JOIN device_keys d ON d.id=s.source WHERE s.message=? AND s.recipient=?`);
+        for(const message of messages){
+          const stored=initial.get(message.id);
+          if(!stored)continue;
+          message.initialKeys=JSON.parse(stored.keys);
+          message.sharedKeys=shares.all(message.id).map(row=>row.recipient);
+          const found=own&&share.get(message.id,device);
+          if(found)message.share={sender:JSON.parse(found.public_key),box:[found.recipient,found.nonce,found.box]};
+        }
+      }
       const game=group?null:db.prepare('SELECT * FROM games WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1').get(me,peer,peer,me);
       return reply({messages,game});
     }
     if(post&&p==='/api/send'){
       const {text}=await json(req,86000);
       if(!validEnvelope(text,82000))fail(400,'Обновите клиент. Сообщения отправляются только с шифрованием');
-      db.prepare('INSERT INTO messages(sender,recipient,body,created) VALUES(?,?,?,?)').run(me,peer,text,Date.now());
+      const ids=group?envelopeKeys(text):null;
+      db.exec('BEGIN');
+      try{
+        const result=db.prepare('INSERT INTO messages(sender,recipient,body,created) VALUES(?,?,?,?)').run(me,peer,text,Date.now());
+        if(ids)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(result.lastInsertRowid,JSON.stringify(ids));
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({});
     }
     if(post&&p==='/api/upload'){
       const kind=url.searchParams.get('kind');
       if(kind!=='file'&&kind!=='sticker')fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
       const file=await body(req,kind==='sticker'?1024*1024:16*1024*1024);
-      if(!validEnvelope(file.toString('utf8'),file.length))fail(400,'Некорректное зашифрованное вложение');
+      const encoded=file.toString('utf8');
+      if(!validEnvelope(encoded,file.length))fail(400,'Некорректное зашифрованное вложение');
+      const ids=group?envelopeKeys(encoded):null;
       const used=db.prepare('SELECT COALESCE(SUM(length(file)),0) AS size FROM messages WHERE sender=?').get(me).size;
       if(used+file.length>128*1024*1024)fail(413,'Хранилище аккаунта заполнено');
       db.exec('BEGIN');
       try{
         const result=db.prepare("INSERT INTO messages(sender,recipient,body,file,created) VALUES(?,?,'',?,?)").run(me,peer,file,Date.now());
         db.prepare('INSERT INTO encrypted_attachments VALUES(?,?)').run(result.lastInsertRowid,kind);
+        if(ids)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(result.lastInsertRowid,JSON.stringify(ids));
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({});
