@@ -5,12 +5,12 @@
 <link rel="stylesheet" href="/chat.css">
 <main class="shell"><header><strong class="brand"><img src="/app-icons/icon-180.png" alt="">Unicorn Chat</strong><div class="brand-actions"><button id="reloadApp" class="alt tool" type="button" aria-label="Перезагрузить приложение" title="Перезагрузить приложение">⟳</button><button id="install" class="alt" hidden>Установить</button></div></header>
 <p id="error" class="error" role="status" hidden></p><button id="callBrowser" type="button" class="alt" hidden>Открыть в Chrome</button>
-<form id="auth" class="auth"><h1>Войти в чат ✦</h1><label>Имя пользователя<input name="name" autocomplete="username" required minlength="3" maxlength="24"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label><label id="loginCode" hidden>Код подтверждения<input name="code" autocomplete="one-time-code" maxlength="20"></label><button class="alt" id="resendLogin" type="button" hidden>Отправить код снова</button><button value="login">Войти</button> <button type="button" class="alt" id="cancelAdd" hidden>Отмена</button> <button class="alt" value="register">Создать аккаунт</button></form>
+<form id="auth" class="auth"><h1>Войти в чат ✦</h1><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option></select></label><label>Имя пользователя<input name="name" autocomplete="username" required minlength="3" maxlength="24"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label><label id="loginCode" hidden>Код подтверждения<input name="code" autocomplete="one-time-code" maxlength="20"></label><button class="alt" id="resendLogin" type="button" hidden>Отправить код снова</button><button value="login">Войти</button> <button type="button" class="alt" id="cancelAdd" hidden>Отмена</button> <button class="alt" value="register">Создать аккаунт</button></form>
 <section id="workspace" class="workspace" hidden><aside><div class="bar dialogs-bar"><h2>Диалоги</h2><button class="alt" id="newGroup">Новая группа</button></div><form id="userSearch" class="user-search"><input id="contactSearch" type="search" placeholder="@имя_пользователя" aria-label="Поиск по имени пользователя" required><button class="alt">Найти</button></form>
 <div id="searchResult" class="search-result" role="status" hidden></div>
 <nav id="chatFilters" class="chat-filters" aria-label="Фильтр диалогов">
 <button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button>
-</nav><div class="contact-list"><button id="stickBot" type="button" class="contact bot-entry"><span class="avatar" aria-hidden="true">✦</span><strong>Stick</strong><small>Стикерпаки</small></button><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><span id="selfAvatar"></span><strong id="me"></strong><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
+</nav><div class="contact-list"><button id="stickBot" type="button" class="contact bot-entry"><span class="avatar" aria-hidden="true">✦</span><strong>Stick</strong><small>Стикерпаки</small></button><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
 <div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
 <button id="pinnedMessage" type="button" class="alt pinned-message" hidden></button>
 <div id="selectionBar" class="selection-bar" hidden>
@@ -27,7 +27,7 @@
 </div><audio id="callAudio" autoplay></audio></section>
 <button id="notice" class="toast" type="button" hidden></button>
 <dialog id="profileDialog" aria-labelledby="profileName"><span id="publicAvatar"></span><h2 id="profileName"></h2>
-<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="publicPresence" class="contact-presence"></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
+<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
 <dialog id="groupDialog"><h2>Новая группа</h2><form id="groupForm">
 <label>Название<input name="title" maxlength="60" required></label>
 <p>Выберите участников</p><div id="groupMembers" class="settings-options"></div>
@@ -48,9 +48,21 @@
 <div id="sharePack" hidden><label>Код пака<input id="packCode" readonly></label>
 <form id="sharePackForm"><label>Поделиться в чате <select name="target" required></select></label><button class="alt">Отправить</button></form></div></section>
 <button id="closeStick" class="alt" type="button">Закрыть</button></dialog>
+<dialog id="editProfileDialog" aria-labelledby="editProfileTitle">
+<h2 id="editProfileTitle">Редактировать профиль</h2>
+<section><h3>Аватар</h3><span id="profileAvatar"></span> <label class="upload">Выбрать фото<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp"></label> <button id="removeAvatar" class="alt">Удалить</button></section>
+<p id="editProfileStatus" role="status" hidden></p>
+<form id="editProfile">
+<label>Видимый ник<input name="nickname" maxlength="48" required></label>
+<small>Этот ник видят другие пользователи.</small>
+<label>Имя пользователя для входа<input name="username" minlength="3" maxlength="24" required></label>
+<small id="renameHint"></small>
+<label>О себе<textarea name="bio" maxlength="160" rows="3"></textarea></label>
+<small id="bioCount"></small>
+<div class="profile-actions"><button>Сохранить профиль</button><button id="closeEditProfile" type="button" class="alt">Закрыть</button></div>
+</form></dialog>
 <dialog id="settingsDialog" aria-labelledby="settingsTitle"><h2 id="settingsTitle">Настройки</h2>
 <p id="settingsStatus" class="settings-status" role="status" hidden></p>
-<section><h3>Аватар</h3><span id="profileAvatar"></span> <label class="upload">Выбрать фото<input id="avatarFile" type="file" accept="image/png,image/jpeg,image/webp"></label> <button id="removeAvatar" class="alt">Удалить</button></section>
 <section><h3>Двухфакторная защита</h3><p id="factorState"></p><form id="security">
 <label>Текущий пароль<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
 <label id="emailAddress">Ваш email<input name="address" type="email" autocomplete="email" maxlength="254"></label>
@@ -58,12 +70,8 @@
 <label>Шестизначный код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
 <label id="legacyCode" hidden>Код из прежнего аутентификатора или резервный код<input name="legacyCode" maxlength="20"></label>
 <button id="securityAction">Включить защиту</button></form></section>
-<section><h3>Профиль</h3><form id="editProfile">
-<label>Видимый ник<input name="nickname" maxlength="48" required></label>
-<label>Имя пользователя для входа<input name="username" minlength="3" maxlength="24" required></label>
-<small>Ник можно менять в любое время. Имя пользователя — раз в 30 дней.</small>
-<button>Сохранить профиль</button></form></section>
-<section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select></section>
+<button id="editFromSettings" type="button" class="alt">Редактировать профиль</button>
+<section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option></select></label></section>
 <section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>
 <section class="settings-options"><h3>Уведомления</h3>
 <label><input id="doNotDisturb" type="checkbox">Не беспокоить</label>
@@ -85,4 +93,4 @@
  <p id="forwardError" class="error" role="status"></p>
  <button id="sendForward" type="submit">Переслать</button>
  <button id="cancelForward" type="button" class="alt">Отмена</button>
-</form></dialog><script src="/secure-chat.js" defer></script><script src="/calls.js" defer></script><script src="/extras.js" defer></script><script src="/voice-notes.js" defer></script><script src="/media.js" defer></script><script src="/client.js" defer></script></html>
+</form></dialog><script src="/i18n.js" defer></script><script src="/secure-chat.js" defer></script><script src="/calls.js" defer></script><script src="/extras.js" defer></script><script src="/voice-notes.js" defer></script><script src="/media.js" defer></script><script src="/client.js" defer></script></html>

@@ -12,7 +12,7 @@ window.unicornMediaKind=file=>{
 window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,downloadFile,status})=>{
  const el=id=>document.getElementById(id);
  const library=el('mediaLibrary'),viewer=el('mediaViewer');
- const sections={image:'Изображения',video:'Видео',music:'Музыка',voice:'Голосовые',pdf:'PDF',file:'Другое'};
+ const sections={image:t('Изображения'),video:t('Видео'),music:t('Музыка'),voice:t('Голосовые'),pdf:'PDF',file:t('Другое')};
  let current='image',results=[],cursor=null,loading=false,sequence=0,viewerSequence=0,file=null,viewerURL=null;
  const thumbnails=new Set();
  let observer;
@@ -38,7 +38,7 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
  async function fileOf(message,account,peer){
   if(message.encryptedAttachment)return openAttachment(message,account,peer);
   const response=await fetch('/api/file/'+message.id);
-  if(!response.ok)throw new Error('Вложение недоступно');
+  if(!response.ok)throw new Error(t('Вложение недоступно'));
   const body=await response.blob();
   // Old file messages have no recorded MIME type.
   const ext=message.filename.split('.').at(-1).toLowerCase();
@@ -64,7 +64,7 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
   resetViewer();
   const stamp=viewerSequence, button=el('sendSelectedMedia');
   el('viewerTitle').textContent=opened.name;el('downloadMedia').hidden=true;button.hidden=false;
-  if(!drawPreview(opened))info('viewerStatus','Файл готов к отправке.');
+  if(!drawPreview(opened))info('viewerStatus',t('Файл готов к отправке.'));
   viewer.showModal();
   button.onclick=async()=>{
    button.disabled=true;
@@ -76,15 +76,15 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
  async function show(message){
   const {account,peer}=identity();
   resetViewer();const stamp=viewerSequence;
-  el('viewerTitle').textContent='Медиа';el('downloadMedia').hidden=true;
-  info('viewerStatus','Открываем вложение…');
+  el('viewerTitle').textContent=t('Медиа');el('downloadMedia').hidden=true;
+  info('viewerStatus',t('Открываем вложение…'));
   if(!viewer.open)viewer.showModal();
   try{
    const opened=await fileOf(message,account,peer);
    if(stamp!==viewerSequence||!viewer.open||account!==identity().account)return;
    file=opened;el('viewerTitle').textContent=opened.name;el('downloadMedia').hidden=false;
    if(!drawPreview(opened,message.encryptedAttachment==='circle'))
-    info('viewerStatus',unicornMediaKind(opened)==='pdf'?'PDF можно открыть после скачивания.':'Скачайте файл, чтобы открыть его.');
+    info('viewerStatus',unicornMediaKind(opened)==='pdf'?t('PDF можно открыть после скачивания.'):t('Скачайте файл, чтобы открыть его.'));
   }catch(error){if(stamp===viewerSequence)info('viewerStatus',error.message);}
  }
  function render(){
@@ -116,12 +116,12 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
    return tile;
   }));
   el('moreMedia').hidden=!cursor;
-  info('mediaStatus',displayed.length?'':cursor?'В этой порции файлов нет. Можно загрузить ещё.':'В этом разделе пока пусто.');
+  info('mediaStatus',displayed.length?'':cursor?t('В этой порции файлов нет. Можно загрузить ещё.'):t('В этом разделе пока пусто.'));
  }
  async function load(){
   const {account,peer}=identity(), stamp=sequence;
   if(loading||!peer)return;
-  loading=true;el('moreMedia').disabled=true;info('mediaStatus','Загрузка…');
+  loading=true;el('moreMedia').disabled=true;info('mediaStatus',t('Загрузка…'));
   try{
    const key=peer.startsWith('#')?await getDevice().catch(()=>null):null;
    const data=await api(route('media',peer)+(key?'&device='+key.id:'')+(cursor?'&before='+cursor:''));

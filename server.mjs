@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS sticker_messages(message INTEGER PRIMARY KEY, mime TE
 CREATE TABLE IF NOT EXISTS encrypted_attachments(message INTEGER PRIMARY KEY, kind TEXT);
 CREATE INDEX IF NOT EXISTS message_inbox ON messages(recipient,id);`);
 db.exec(`CREATE TABLE IF NOT EXISTS identities(account TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, nickname TEXT NOT NULL, changed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS profile_bios(account TEXT PRIMARY KEY, bio TEXT NOT NULL);
 INSERT OR IGNORE INTO identities(account,username,nickname) SELECT name,name,name FROM users;
 CREATE TABLE IF NOT EXISTS contacts(owner TEXT, target TEXT, PRIMARY KEY(owner,target));`);
 db.exec(`CREATE TABLE IF NOT EXISTS group_key_sets(message INTEGER PRIMARY KEY, keys TEXT NOT NULL);
@@ -74,8 +75,8 @@ const renamePeriod=30*24*3600000;
 const validUsername=value=>typeof value==='string'&&/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(value);
 const identity=name=>db.prepare('SELECT username,nickname,changed FROM identities WHERE account=?').get(name);
 function publicProfile(name){
-  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar
-    FROM identities i LEFT JOIN profiles p ON p.name=i.account WHERE i.account=?`).get(name);
+  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,COALESCE(b.bio,'') AS bio
+    FROM identities i LEFT JOIN profiles p ON p.name=i.account LEFT JOIN profile_bios b ON b.account=i.account WHERE i.account=?`).get(name);
 }
 function knows(me,target){
   const current=callFor(me);
@@ -180,6 +181,7 @@ function avatarType(file){
 }
 const publicFiles=new Map([
   ['/', ['index.html','text/html; charset=utf-8']],
+  ['/i18n.js', ['i18n.js','text/javascript; charset=utf-8']],
   ['/client.js', ['client.js','text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest','application/manifest+json']],
   ['/sw.js', ['sw.js','text/javascript; charset=utf-8']],
@@ -378,7 +380,7 @@ http.createServer(async(req,res)=>{
       const target=url.searchParams.get('name')||me;
       const person=knows(me,target)&&publicProfile(target);
       if(!person)fail(404,'Профиль не найден');
-      return reply({person:{...person,...presenceFor(target)}});
+      return reply({person:{...person,...presenceFor(target)},...(target===me?{usernameChangeAt:identity(me).changed+renamePeriod}:{})});
     }
     if(post&&p==='/api/contact'){
       const {username}=await json(req);
@@ -388,15 +390,21 @@ http.createServer(async(req,res)=>{
       return reply({person:{...publicProfile(match.account),...presenceFor(match.account)}});
     }
     if(post&&p==='/api/profile'){
-      const {username,nickname}=await json(req), now=Date.now();
+      const {username,nickname,bio}=await json(req), now=Date.now();
       const display=typeof nickname==='string'?nickname.trim():'';
       if(!validUsername(username)||!display||display.length>48||/[\x00-\x1f\x7f]/.test(display))fail(400,'Имя пользователя: 3–24 символа. Ник: 1–48 символов.');
+      if(bio!==undefined&&(typeof bio!=='string'||bio.length>160||/[\x00-\x09\x0b-\x1f\x7f]/.test(bio)))fail(400,'Описание может содержать до 160 символов.');
       const current=identity(me), changed=username!==current.username;
       if(changed&&current.changed&&now-current.changed<renamePeriod)
         fail(409,'Следующая смена имени пользователя доступна '+new Date(current.changed+renamePeriod).toISOString().slice(0,10));
       if(changed&&db.prepare('SELECT 1 FROM identities WHERE username=?').get(username))fail(409,'Это имя пользователя уже занято');
-      db.prepare('UPDATE identities SET username=?,nickname=?,changed=? WHERE account=?').run(username,display,changed?now:current.changed,me);
-      return reply({person:publicProfile(me)});
+      db.exec('BEGIN');
+      try{
+        db.prepare('UPDATE identities SET username=?,nickname=?,changed=? WHERE account=?').run(username,display,changed?now:current.changed,me);
+        if(bio!==undefined)db.prepare('INSERT INTO profile_bios VALUES(?,?) ON CONFLICT(account) DO UPDATE SET bio=excluded.bio').run(me,bio.trim());
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({person:publicProfile(me),usernameChangeAt:(changed?now:current.changed)+renamePeriod});
     }
     if(!post&&p==='/api/people'){
       const now=Date.now();

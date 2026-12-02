@@ -2,8 +2,8 @@
 
 window.createUnicornGames=({api,route,identity,act})=>{
  const el=id=>document.getElementById(id);
- const titles={ttt:'Крестики-нолики',four:'Четыре в ряд',reversi:'Реверси',nim:'Ним',rps:'Камень, ножницы, бумага',guess:'Угадай число'};
- const shapes={X:'✦',O:'○','.':'·'}, choices=['Камень','Бумага','Ножницы'];
+ const titles={ttt:t('Крестики-нолики'),four:t('Четыре в ряд'),reversi:t('Реверси'),nim:t('Ним'),rps:t('Камень, ножницы, бумага'),guess:t('Угадай число')};
+ const shapes={X:'✦',O:'○','.':'·'}, choices=[t('Камень'),t('Бумага'),t('Ножницы')];
  const hidden=new Set();
  let game=null;
  function button(label,command,disabled=false){
@@ -28,8 +28,8 @@ window.createUnicornGames=({api,route,identity,act})=>{
   const {id,kind,state,result,turn,a}=game;
   const mark=account===a?'X':'O';
   const active=!result&&turn===account;
-  let note=result==='='?'Ничья':result?result===account?'Вы победили':'Победил '+label:active?'Ваш ход':'Ход соперника';
-  if(kind==='rps'&&!result)note=Object.hasOwn(state.choices,mark)?'Ждём выбор соперника':'Выберите жест';
+  let note=result==='='?t('Ничья'):result?result===account?t('Вы победили'):t('Победил ')+label:active?t('Ваш ход'):t('Ход соперника');
+  if(kind==='rps'&&!result)note=Object.hasOwn(state.choices,mark)?t('Ждём выбор соперника'):t('Выберите жест');
   el('gameStatus').textContent=titles[kind]+' · '+note;
   el('endGame').hidden=!!result;
   board.replaceChildren();
@@ -46,25 +46,25 @@ window.createUnicornGames=({api,route,identity,act})=>{
      const span=document.createElement('span');span.className='token '+cell.toLowerCase();span.textContent=shapes[cell];board.append(span);
     }else{
      const btn=button(shapes[cell],()=>move(index),!active||cell!=='.'||(kind==='reversi'&&!state.valid.includes(index)));
-     btn.setAttribute('aria-label','Клетка '+(index+1));board.append(btn);
+     btn.setAttribute('aria-label',t('Клетка ')+(index+1));board.append(btn);
     }
    }
   }else if(kind==='nim'){
    state.piles.forEach((amount,pile)=>{
-    const row=document.createElement('div');row.textContent='Кучка '+(pile+1)+' · '+amount+' ';
+    const row=document.createElement('div');row.textContent=t('Кучка ')+(pile+1)+' · '+amount+' ';
     for(let n=1;n<=amount;n++)row.append(button('−'+n,()=>move(pile*10+n),!active));
     board.append(row);
    });
   }else if(kind==='rps'){
    if(result){
-    const summary=document.createElement('span');summary.textContent='Ваш выбор: '+choices[state.choices[mark]]+' · соперник: '+choices[state.choices[mark==='X'?'O':'X']];
+    const summary=document.createElement('span');summary.textContent=t('Ваш выбор: ')+choices[state.choices[mark]]+t(' · соперник: ')+choices[state.choices[mark==='X'?'O':'X']];
     board.append(summary);
    }else choices.forEach((name,index)=>board.append(button(name,()=>move(index),Object.hasOwn(state.choices,mark))));
   }else if(kind==='guess'){
-   const note=document.createElement('span');note.textContent=state.guesses.at(-1)?.hint||'Число от 1 до 30';board.append(note);
+   const note=document.createElement('span');note.textContent=t(state.guesses.at(-1)?.hint)||t('Число от 1 до 30');board.append(note);
    const input=document.createElement('input');input.type='number';input.min=state.low;input.max=state.high;input.placeholder=state.low+'–'+state.high;
-   input.setAttribute('aria-label','Число');input.disabled=!active;
-   board.append(input,button('Проверить',()=>{if(input.value&&input.reportValidity())move(Number(input.value));},!active));
+   input.setAttribute('aria-label',t('Число'));input.disabled=!active;
+   board.append(input,button(t('Проверить'),()=>{if(input.value&&input.reportValidity())move(Number(input.value));},!active));
   }
  }
  el('hideGame').onclick=()=>{if(game)hidden.add(game.id);render(game);};
@@ -72,7 +72,7 @@ window.createUnicornGames=({api,route,identity,act})=>{
  el('start').onclick=()=>{
   const dialog=el('gameMenu'), list=el('gameChoices');
   list.replaceChildren();
-  if(game&&!game.result)list.append(button('Вернуться к игре',()=>{hidden.delete(game.id);dialog.close();render(game);}));
+  if(game&&!game.result)list.append(button(t('Вернуться к игре'),()=>{hidden.delete(game.id);dialog.close();render(game);}));
   for(const [kind,title] of Object.entries(titles))
    list.append(button(title,()=>{dialog.close();request('start',{kind});},!!game&&!game.result));
   dialog.showModal();

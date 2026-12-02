@@ -177,3 +177,14 @@ dialog form button { margin-top:5px }
 @media(max-width:680px){.compose .compose-tool{padding:5px}.compose textarea{min-width:72px}}
 .send-message{padding:5px 8px;min-width:34px;height:34px;font-size:.95rem}.brand-actions{gap:6px}.compose textarea{min-width:74px}.media-items{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:7px;margin:10px 0}.media-item{min-width:0;min-height:80px;text-align:left;overflow:hidden;padding:5px}.media-thumb{display:block;width:100%;height:90px;object-fit:cover;border-radius:6px}.media-item span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#mediaTabs{flex-wrap:wrap}#mediaLibrary{width:min(590px,94vw)}#mediaViewer{width:min(720px,94vw)}#viewerContent img,#viewerContent video{display:block;max-width:100%;max-height:62dvh;margin:8px auto;object-fit:contain}#viewerContent audio{display:block;width:100%;margin:12px 0}.circle-video,#viewerContent .circle-video{width:min(220px,58vw);height:min(220px,58vw);object-fit:cover;border-radius:50%;background:#21162e}.media-inline{padding:5px 8px;font-size:.86rem}
 @media(max-width:680px){.shell:has(.workspace.selected) #reloadApp{display:none}.conversation-bar .tool{min-width:30px;padding:4px}.compose{gap:3px}.compose .upload{max-width:40px;overflow:hidden;white-space:nowrap}.compose textarea{min-width:65px}.send-message{min-width:30px}}
+
+#ownProfile{flex:1;display:flex;align-items:center;gap:.55rem;min-width:0;text-align:start}
+#ownProfile strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#editProfileDialog section{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
+#editProfileDialog section h3{flex-basis:100%}
+#profileAvatar .avatar{width:3.75rem;height:3.75rem}
+#editProfile{display:grid;gap:.55rem}
+#editProfile label{display:grid;gap:.3rem}
+#editProfile textarea{width:100%;resize:vertical}
+.profile-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
+.profile-bio{white-space:pre-wrap;overflow-wrap:anywhere}

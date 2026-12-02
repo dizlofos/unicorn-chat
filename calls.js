@@ -9,18 +9,18 @@ const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.na
    let error=first;
    if(retryableAudio(first)&&isCurrent()){
     await new Promise(resolve=>setTimeout(resolve,240));
-    if(!isCurrent())throw new Error('Звонок отменён');
+    if(!isCurrent())throw new Error(t('Звонок отменён'));
     try{
      return await media.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     }catch(second){error=second;}
    }
-   let message='Не удалось включить микрофон. Проверьте настройки устройства и попробуйте снова.';
+   let message=t('Не удалось включить микрофон. Проверьте настройки устройства и попробуйте снова.');
    if(['NotAllowedError','SecurityError','PermissionDeniedError'].includes(error?.name))
-    message='Разрешите Unicorn Chat доступ к микрофону в настройках телефона или браузера.';
+    message=t('Разрешите Unicorn Chat доступ к микрофону в настройках телефона или браузера.');
    else if(['NotFoundError','DevicesNotFoundError'].includes(error?.name))
-    message='Микрофон не найден. Подключите микрофон и попробуйте снова.';
+    message=t('Микрофон не найден. Подключите микрофон и попробуйте снова.');
    else if(retryableAudio(error))
-    message='Микрофон не запускается. Закройте другие звонки или диктофон, проверьте доступ к микрофону и попробуйте снова.';
+    message=t('Микрофон не запускается. Закройте другие звонки или диктофон, проверьте доступ к микрофону и попробуйте снова.');
    throw Object.assign(new Error(message),{microphone:true});
   }
  };
@@ -41,8 +41,8 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   el('acceptCall').hidden=!incoming;
   el('acceptCall').disabled=busy;
   el('muteCall').hidden=!stream||incoming;
-  el('muteCall').textContent=stream?.getAudioTracks()[0]?.enabled===false?'Включить микрофон':'Выключить микрофон';
-  el('endCall').textContent=incoming?'Отклонить':'Завершить';
+  el('muteCall').textContent=stream?.getAudioTracks()[0]?.enabled===false?t('Включить микрофон'):t('Выключить микрофон');
+  el('endCall').textContent=incoming?t('Отклонить'):t('Завершить');
   panel.hidden=false;
   updateButton();
  }
@@ -68,12 +68,12 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
  }
  async function prepare(stamp){
   await window.unicornNativeAudio?.(true);
-  if(stamp!==revision)throw new Error('Звонок отменён');
+  if(stamp!==revision)throw new Error(t('Звонок отменён'));
   const input=await captureUnicornMicrophone(()=>stamp===revision);
-  if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error('Звонок отменён');}
+  if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error(t('Звонок отменён'));}
   stream=input;
   const config=await api('call-config');
-  if(stamp!==revision)throw new Error('Звонок отменён');
+  if(stamp!==revision)throw new Error(t('Звонок отменён'));
   const rtc=new RTCPeerConnection(config);
   connection=rtc;
   for(const track of stream.getTracks())rtc.addTrack(track,stream);
@@ -83,9 +83,9 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   };
   rtc.onconnectionstatechange=()=>{
    if(stamp!==revision)return;
-   if(rtc.connectionState==='connected')show('Звонок с '+other(), 'Соединение установлено');
+   if(rtc.connectionState==='connected')show(t('Звонок с ')+other(), t('Соединение установлено'));
    if(rtc.connectionState==='failed'){
-    status('Не удалось установить звук. Для этой сети может понадобиться TURN.');
+    status(t('Не удалось установить звук. Для этой сети может понадобиться TURN.'));
     end(true);
    }
   };
@@ -115,7 +115,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   if(!account||!peer||group)return;
   busy=true;owner=account;
   const stamp=++revision;
-  show('Звонок с '+label,'Подключаем микрофон…');
+  show(t('Звонок с ')+label,t('Подключаем микрофон…'));
   try{
    const rtc=await prepare(stamp);
    const payload=await gather(rtc,await rtc.createOffer());
@@ -126,14 +126,14 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
     if(identity().account===account)await api('calls',{action:'end',id:call.id}).catch(()=>{});
     return;
    }
-   current=call;busy=false;show('Звонок с '+label,'Ожидаем ответа…');
+   current=call;busy=false;show(t('Звонок с ')+label,t('Ожидаем ответа…'));
   }catch(error){if(stamp===revision){reset();captureError(error);}}
  }
  async function accept(){
   if(!current||busy||current.callee!==owner)return;
-  if(identity().recording){status('Завершите запись голосового сообщения.');return;}
+  if(identity().recording){status(t('Завершите запись голосового сообщения.'));return;}
   const incoming=current, account=owner, stamp=revision;
-  busy=true;show('Звонок от '+(incoming.callerNick||incoming.caller),'Подключаем микрофон…');
+  busy=true;show(t('Звонок от ')+(incoming.callerNick||incoming.caller),t('Подключаем микрофон…'));
   try{
    const rtc=await prepare(stamp);
    await rtc.setRemoteDescription(await unpack(incoming.offer,account,incoming.caller,incoming.caller));
@@ -142,13 +142,13 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    if(stamp!==revision)return;
    const {call}=await api('calls',{action:'accept',id:incoming.id,signal});
    if(stamp!==revision)return;
-   current=call;busy=false;show('Звонок с '+(incoming.callerNick||incoming.caller),rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
+   current=call;busy=false;show(t('Звонок с ')+(incoming.callerNick||incoming.caller),rtc.connectionState==='connected'?t('Соединение установлено'):t('Соединяемся…'));
   }catch(error){
    if(stamp!==revision)return;
    captureError(error);
    if(error.microphone){
     window.unicornNativeAudio?.(false);
-    busy=false;show('Звонок от '+(incoming.callerNick||incoming.caller),'Микрофон недоступен. Попробуйте принять снова.',true);
+    busy=false;show(t('Звонок от ')+(incoming.callerNick||incoming.caller),t('Микрофон недоступен. Попробуйте принять снова.'),true);
    }else await end(true);
   }
  }
@@ -164,13 +164,13 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    const {call}=result;
    if(stamp!==revision||identity().account!==account)return;
    if(!call||call.phase==='ended'){
-    if(current){reset();status('Звонок завершён');}
+    if(current){reset();status(t('Звонок завершён'));}
     return;
    }
    if(!current){
     if(call.callee!==account||call.phase!=='ringing')return;
     current=call;owner=account;
-    show('Звонок от '+(call.callerNick||call.caller),'Входящий аудиозвонок',true);return;
+    show(t('Звонок от ')+(call.callerNick||call.caller),t('Входящий аудиозвонок'),true);return;
    }
    if(call.phase==='active'&&current.phase==='ringing'&&call.caller===account&&connection){
     const rtc=connection;
@@ -178,7 +178,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
     if(stamp!==revision)return;
     await rtc.setRemoteDescription(answer);
     if(stamp!==revision)return;
-    current=call;show('Звонок с '+(call.calleeNick||call.callee),rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
+    current=call;show(t('Звонок с ')+(call.calleeNick||call.callee),rtc.connectionState==='connected'?t('Соединение установлено'):t('Соединяемся…'));
    }
   }catch(error){
    if(stamp===revision&&current&&error.status!==401&&connection?.signalingState==='have-local-offer'){
@@ -191,7 +191,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
  el('endCall').onclick=()=>end();
  el('muteCall').onclick=()=>{
   const track=stream?.getAudioTracks()[0];
-  if(track){track.enabled=!track.enabled;el('muteCall').textContent=track.enabled?'Выключить микрофон':'Включить микрофон';}
+  if(track){track.enabled=!track.enabled;el('muteCall').textContent=track.enabled?t('Выключить микрофон'):t('Включить микрофон');}
  };
  window.addEventListener('pagehide',()=>{
   if(current?.id&&owner===identity().account){

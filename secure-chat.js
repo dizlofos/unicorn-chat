@@ -39,7 +39,7 @@ window.secureChat=(()=>{
   }finally{database.close();}
  }
  async function device(account,request){
-  if(!crypto.subtle)throw new Error('Для шифрования откройте чат по HTTPS');
+  if(!crypto.subtle)throw new Error(t('Для шифрования откройте чат по HTTPS'));
   let keys=await dbKey(account);
   if(!keys){
    const generated=await crypto.subtle.generateKey(algorithm,false,['deriveBits']);
@@ -61,8 +61,8 @@ window.secureChat=(()=>{
  async function encrypt(payload,me,peer,own,participants){
   const {users,keys}=participants;
   if(!peer.startsWith('#')&&users.some(name=>!keys.some(key=>key.name===name)))
-   throw new Error('Каждому участнику нужно открыть обновлённый чат хотя бы один раз');
-  if(!keys.some(key=>key.id===own.id))throw new Error('Ключ этого устройства ещё не зарегистрирован');
+   throw new Error(t('Каждому участнику нужно открыть обновлённый чат хотя бы один раз'));
+  if(!keys.some(key=>key.id===own.id))throw new Error(t('Ключ этого устройства ещё не зарегистрирован'));
   const messageKey=random(32), iv=random(12);
   const aad=encode.encode('UnicornChat v2'+context(me,peer)+JSON.stringify(me));
   const contentKey=await crypto.subtle.importKey('raw',messageKey,'AES-GCM',false,['encrypt']);
@@ -79,7 +79,7 @@ window.secureChat=(()=>{
  async function unpackKey(parsed,me,peer,sender,own,share){
   const original=parsed.boxes.find(entry=>entry[0]===own.id);
   const box=original||share?.box;
-  if(!box||box[0]!==own.id)throw new Error('Нет ключа для этого устройства');
+  if(!box||box[0]!==own.id)throw new Error(t('Нет ключа для этого устройства'));
   const [id,nonce,wrapped]=box, iv=bytes(parsed.iv);
   const aad=encode.encode('UnicornChat v2'+context(me,peer)+JSON.stringify(sender));
   const wrap=await wrappingKey(own.privateKey,original?parsed.sender:share.sender,iv,encode.encode('UnicornChat key v2:'+id));
@@ -109,7 +109,7 @@ window.secureChat=(()=>{
  }
  async function unpackFile(...args){
   const data=await decryptBytes(...args), split=data.indexOf(10);
-  if(split<0||split>4096)throw new Error('Вложение повреждено');
+  if(split<0||split>4096)throw new Error(t('Вложение повреждено'));
   const {name,type,forwarded,duration}=JSON.parse(decode.decode(data.subarray(0,split)));
   const baseType=typeof type==='string'?type.split(';')[0]:'';
   const safeType=['image/jpeg','image/webp','image/png','audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/aac','audio/flac','audio/x-m4a','video/webm','video/mp4','video/quicktime','image/gif','image/avif','application/pdf'].includes(baseType)

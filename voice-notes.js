@@ -32,14 +32,14 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
  }
  async function start(circular){
   if(!supported()||busy||dialog.open)return;
-  if(!canRecord()){status('Сначала завершите звонок.');return;}
+  if(!canRecord()){status(t('Сначала завершите звонок.'));return;}
   const maxSeconds=circular?30:120, limit=(circular?5:3)*1024*1024, preview=circular?video:audio;
   const {account,peer}=identity();
   if(!account||!peer)return;
   const stamp=++run;
   busy=true;update();dialog.showModal();
-  el('voiceNoteTitle').textContent=circular?'Видеокружок':'Голосовое сообщение';
-  el('voiceNoteStatus').textContent=circular?'Подключаем камеру и микрофон…':'Подключаем микрофон…';
+  el('voiceNoteTitle').textContent=circular?t('Видеокружок'):t('Голосовое сообщение');
+  el('voiceNoteStatus').textContent=circular?t('Подключаем камеру и микрофон…'):t('Подключаем микрофон…');
   try{
    await window.unicornNativeAudio?.(true);
    if(stamp!==run)return;
@@ -61,7 +61,7 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
    };
    recorder.onerror=()=>{
     if(stamp!==run)return;
-    el('voiceNoteStatus').textContent='Не удалось записать голосовое сообщение.';
+    el('voiceNoteStatus').textContent=t('Не удалось записать голосовое сообщение.');
     clearInterval(ticker);inputReleased();busy=false;
     el('stopVoiceNote').hidden=true;update();
    };
@@ -72,22 +72,22 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
     busy=false;update();
     el('stopVoiceNote').hidden=true;
     if(!size||size>limit){
-     el('voiceNoteStatus').textContent=size>limit?'Запись слишком большая. Попробуйте записать короче.':'Запись пустая.';
+     el('voiceNoteStatus').textContent=size>limit?t('Запись слишком большая. Попробуйте записать короче.'):t('Запись пустая.');
      return;
     }
     const type=recorder.mimeType||chunks[0]?.type||(circular?'video/webm':'audio/webm');
     const ext=type.includes('mp4')?(circular?'mp4':'m4a'):type.includes('ogg')?'ogg':'webm';
     duration=Math.min(maxSeconds,elapsed());
-    file=new File(chunks,(circular?'Видеокружок.':'Голосовое.')+ext,{type});
+    file=new File(chunks,(circular?t('Видеокружок.'):t('Голосовое.'))+ext,{type});
     url=URL.createObjectURL(file);preview.src=url;preview.muted=false;preview.controls=true;preview.hidden=false;
-    el('voiceNoteStatus').textContent=(circular?'Видеокружок · ':'Голосовое сообщение · ')+clock(duration);
+    el('voiceNoteStatus').textContent=(circular?t('Видеокружок · '):t('Голосовое сообщение · '))+clock(duration);
     el('sendVoiceNote').hidden=false;
    };
    recorder.start(250);started=Date.now();
-   el('voiceNoteStatus').textContent='Запись · 0:00';
+   el('voiceNoteStatus').textContent=t('Запись · 0:00');
    el('stopVoiceNote').hidden=false;
    ticker=setInterval(()=>{
-    el('voiceNoteStatus').textContent='Запись · '+clock(elapsed());
+    el('voiceNoteStatus').textContent=t('Запись · ')+clock(elapsed());
     if(elapsed()>=maxSeconds&&recorder?.state==='recording')recorder.stop();
    },250);
    el('sendVoiceNote').onclick=async()=>{
@@ -101,7 +101,7 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
   }catch(error){
    if(stamp!==run)return;
    inputReleased();window.unicornNativeAudio?.(false);
-   busy=false;update();el('voiceNoteStatus').textContent=circular?'Не удалось включить камеру или микрофон. Проверьте разрешения.':error.message;
+   busy=false;update();el('voiceNoteStatus').textContent=circular?t('Не удалось включить камеру или микрофон. Проверьте разрешения.'):error.message;
   }
  }
  el('voiceNoteButton').onclick=()=>start(false);
@@ -125,7 +125,7 @@ window.createUnicornEmojiPicker=({draft})=>{
  };
  for(const emoji of values){
   const button=document.createElement('button');button.type='button';button.className='alt';button.textContent=emoji;
-  button.setAttribute('aria-label','Вставить '+emoji);button.onclick=()=>choose(emoji);grid.append(button);
+  button.setAttribute('aria-label',t('Вставить ')+emoji);button.onclick=()=>choose(emoji);grid.append(button);
  }
  return {
   remember:()=>{start=draft.selectionStart??draft.value.length;end=draft.selectionEnd??start;},
