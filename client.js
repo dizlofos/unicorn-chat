@@ -27,6 +27,7 @@ function presenceText(person){
  return t('Был(а) год назад или раньше');
 }
 const translators=new Map();
+let voice=null,voiceNotes=null;
 const hasTranslator=()=>typeof window.LanguageDetector!=='undefined'&&typeof window.Translator!=='undefined';
 let detector;
 async function localTranslate(text,target){
@@ -774,7 +775,7 @@ $('resendLogin').onclick=()=>{
   try{await api('login',data);}catch(err){if(!err.secondFactor)throw err;status(err.message);}
  });
 };
-$('logout').onclick=()=>act(async()=>{await voice.end(true);await api('logout',{});resetAccount();});
+$('logout').onclick=()=>act(async()=>{await voice?.end(true);await api('logout',{});resetAccount();});
 draft.addEventListener('keydown',event=>{
  if(event.key!=='Enter'||event.shiftKey||event.isComposing||!matchMedia('(pointer:fine)').matches)return;
  event.preventDefault();
@@ -1231,16 +1232,16 @@ const games=createUnicornGames({
  api,route,act,
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer}),
 });
-const voice=createUnicornCalls({
+voice=createUnicornCalls({
  api, encryptFor, getDevice,
- identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes.inUse()}),
+ identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes?.inUse()||false}),
  status,
 });
 const emojiPicker=createUnicornEmojiPicker({draft});
-const voiceNotes=createVoiceNotes({
- identity:()=>({account:me,peer}),canRecord:()=>!voice.inUse(),status,
+voiceNotes=createVoiceNotes({
+ identity:()=>({account:me,peer}),canRecord:()=>!voice?.inUse(),status,
  send:async(file,target,account,metadata,kind)=>{await sendAttachment(file,kind,target,account,metadata);refresh();},
- onChange:()=>voice.updateButton(),
+ onChange:()=>voice?.updateButton(),
 });
 const media=createUnicornMedia({identity:()=>({account:me,peer}),api,route,getDevice,openAttachment,downloadFile,status});
 voiceNotes.update();
