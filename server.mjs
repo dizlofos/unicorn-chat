@@ -1,3 +1,4 @@
+import {games as gameKinds,initial as initialGame,move as gameMove,present as presentGame} from './mini-games.mjs';
 import http from 'node:http';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomInt,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
@@ -43,6 +44,19 @@ function envelopeKeys(value){
 db.exec(`CREATE TABLE IF NOT EXISTS chat_reads(account TEXT, peer TEXT, cursor INTEGER NOT NULL,
  PRIMARY KEY(account,peer));
 CREATE INDEX IF NOT EXISTS direct_inbox ON messages(recipient,sender,id);`);
+db.exec(`CREATE TABLE IF NOT EXISTS minigames(id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT,b TEXT,kind TEXT,state TEXT,turn TEXT,result TEXT);
+INSERT OR IGNORE INTO minigames(id,a,b,kind,state,turn,result)
+ SELECT id,a,b,'ttt',json_object('board',board),turn,result FROM games;
+CREATE TABLE IF NOT EXISTS message_edits(message INTEGER PRIMARY KEY, edited INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, owner TEXT, title TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sticker_pack_items(pack TEXT, sticker INTEGER UNIQUE);
+CREATE TABLE IF NOT EXISTS saved_sticker_packs(account TEXT, pack TEXT, PRIMARY KEY(account,pack));`);
+const packId=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
+function accessiblePack(account,id){
+  return db.prepare(`SELECT p.id,p.title,p.owner=? AS own FROM sticker_packs p WHERE id=? AND
+   (p.owner=? OR EXISTS(SELECT 1 FROM saved_sticker_packs s WHERE s.pack=p.id AND s.account=?))`).get(account,id,account,account);
+}
+const currentGame=(me,peer)=>db.prepare(`SELECT * FROM minigames WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1`).get(me,peer,peer,me);
 const renamePeriod=30*24*3600000;
 const validUsername=value=>typeof value==='string'&&/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(value);
 const identity=name=>db.prepare('SELECT username,nickname,changed FROM identities WHERE account=?').get(name);
@@ -159,13 +173,13 @@ const publicFiles=new Map([
   ['/secure-chat.js', ['secure-chat.js','text/javascript; charset=utf-8']],
   ['/calls.js', ['calls.js','text/javascript; charset=utf-8']],
   ['/chat.css', ['chat.css','text/css; charset=utf-8']],
+  ['/extras.js', ['extras.js','text/javascript; charset=utf-8']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
 ].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
 function validEnvelope(value,limit){
   return typeof value==='string'&&value.length>=30&&value.length<=limit&&/^uc2:[A-Za-z0-9_-]+$/.test(value);
 }
 const attempts=new Map();
-const wins=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 function fail(status,message){throw Object.assign(new Error(message),{status});}
 async function body(req,limit){
   const chunks=[]; let size=0;
@@ -436,27 +450,71 @@ http.createServer(async(req,res)=>{
         EXISTS(SELECT 1 FROM sticker_messages WHERE message=m.id) AS sticker
         FROM messages m WHERE ${inbox} AND m.id>? ORDER BY m.id LIMIT 30`).all(me,me,me,cursor)});
     }
+    if(!post&&p==='/api/packs'){
+      const packs=db.prepare(`SELECT p.id,p.title,p.owner=? AS own FROM sticker_packs p WHERE p.owner=?
+        OR EXISTS(SELECT 1 FROM saved_sticker_packs s WHERE s.pack=p.id AND s.account=?)
+        ORDER BY own DESC,p.title`).all(me,me,me);
+      return reply({packs});
+    }
+    if(post&&p==='/api/packs'){
+      const {title}=await json(req);
+      const label=typeof title==='string'?title.trim():'';
+      if(!label||label.length>48)fail(400,'Введите название до 48 символов');
+      if(db.prepare('SELECT COUNT(*) AS n FROM sticker_packs WHERE owner=?').get(me).n>=10)fail(413,'Можно создать до 10 паков');
+      const id=randomBytes(16).toString('hex');
+      db.prepare('INSERT INTO sticker_packs VALUES(?,?,?)').run(id,me,label);
+      return reply({id,title:label});
+    }
+    if(post&&p==='/api/pack-save'){
+      const {code}=await json(req);
+      const id=typeof code==='string'?code.trim().replace(/^stick:/,''):'';
+      const pack=packId(id)&&db.prepare('SELECT id,title,owner FROM sticker_packs WHERE id=?').get(id);
+      if(!pack)fail(404,'Стикерпак не найден');
+      if(pack.owner!==me&&!accessiblePack(me,id)){
+        if(db.prepare('SELECT COUNT(*) AS n FROM saved_sticker_packs WHERE account=?').get(me).n>=50)fail(413,'Можно сохранить до 50 паков');
+        db.prepare('INSERT INTO saved_sticker_packs VALUES(?,?)').run(me,id);
+      }
+      return reply({title:pack.title,id});
+    }
     if(!post&&p==='/api/stickers'){
-      return reply({stickers:db.prepare('SELECT id FROM stickers WHERE owner=? ORDER BY id DESC').all(me)});
+      const pack=url.searchParams.get('pack');
+      if(pack&&!accessiblePack(me,pack))fail(404,'Стикерпак не найден');
+      const stickers=pack?db.prepare('SELECT sticker AS id FROM sticker_pack_items WHERE pack=? ORDER BY sticker DESC').all(pack)
+        :db.prepare('SELECT s.id FROM stickers s WHERE s.owner=? AND NOT EXISTS(SELECT 1 FROM sticker_pack_items i WHERE i.sticker=s.id) ORDER BY s.id DESC').all(me);
+      return reply({stickers});
     }
     if(post&&p==='/api/stickers'){
+      const pack=url.searchParams.get('pack');
+      if(!pack||!accessiblePack(me,pack)?.own)fail(403,'Создайте собственный пак в Stick');
       const file=await body(req,512*1024);
-      if(db.prepare('SELECT COUNT(*) AS n FROM stickers WHERE owner=?').get(me).n>=32)fail(413,'Можно сохранить до 32 стикеров');
+      if(db.prepare('SELECT COUNT(*) AS n FROM sticker_pack_items WHERE pack=?').get(pack).n>=32)fail(413,'В паке может быть до 32 стикеров');
       const mime=avatarType(file);
-      db.prepare('INSERT INTO stickers(owner,image,mime) VALUES(?,?,?)').run(me,file,mime);
+      db.exec('BEGIN');
+      try{
+        const result=db.prepare('INSERT INTO stickers(owner,image,mime) VALUES(?,?,?)').run(me,file,mime);
+        db.prepare('INSERT INTO sticker_pack_items VALUES(?,?)').run(pack,result.lastInsertRowid);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({});
     }
     if(post&&p==='/api/sticker-remove'){
       const {id}=await json(req);
       if(!Number.isSafeInteger(id))fail(400,'Некорректный стикер');
-      db.prepare('DELETE FROM stickers WHERE id=? AND owner=?').run(id,me);return reply({});
+      db.exec('BEGIN');
+      try{
+        db.prepare('DELETE FROM sticker_pack_items WHERE sticker IN (SELECT id FROM stickers WHERE id=? AND owner=?)').run(id,me);
+        db.prepare('DELETE FROM stickers WHERE id=? AND owner=?').run(id,me);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({});
     }
     if(!post&&p==='/api/sticker-image'){
       const id=Number(url.searchParams.get('id'));
       const image=url.searchParams.has('message')
         ?db.prepare(`SELECT m.file AS image, s.mime,m.sender,m.recipient FROM messages m JOIN sticker_messages s ON s.message=m.id
           WHERE m.id=?`).get(id)
-        :db.prepare('SELECT image,mime FROM stickers WHERE id=? AND owner=?').get(id,me);
+        :db.prepare(`SELECT s.image,s.mime FROM stickers s LEFT JOIN sticker_pack_items i ON i.sticker=s.id
+          WHERE s.id=? AND (s.owner=? OR EXISTS(SELECT 1 FROM saved_sticker_packs p WHERE p.pack=i.pack AND p.account=?))`).get(id,me,me);
       if(!image||(url.searchParams.has('message')&&!canRead(image,me)))fail(404,'Стикер не найден');
       res.writeHead(200,{'Content-Type':image.mime});return res.end(image.image);
     }
@@ -492,10 +550,11 @@ http.createServer(async(req,res)=>{
       return reply({users,keys:keys.map(row=>({id:row.id,name:row.name,publicKey:JSON.parse(row.public_key)}))});
     }
     if(post&&p==='/api/group-share'&&group){
-      const {id,source,boxes}=await json(req,86000);
+      const {id,source,boxes,revision=0}=await json(req,86000);
       if(!Number.isSafeInteger(id)||!keyId(source)||!Array.isArray(boxes)||boxes.length>248)fail(400,'Некорректные ключи');
-      const original=db.prepare(`SELECT k.keys AS ids FROM group_key_sets k JOIN messages m ON m.id=k.message
+      const original=db.prepare(`SELECT k.keys AS ids,COALESCE((SELECT edited FROM message_edits WHERE message=m.id),0) AS revision FROM group_key_sets k JOIN messages m ON m.id=k.message
         WHERE m.id=? AND m.recipient=?`).get(id,peer);
+      if(original&&original.revision!==revision)fail(409,'Сообщение изменилось');
       const old=original&&JSON.parse(original.ids);
       if(!old?.includes(source)||!db.prepare('SELECT 1 FROM device_keys WHERE id=? AND name=?').get(source,me))fail(403,'Ключ сообщения недоступен');
       const eligible=new Set(db.prepare(`SELECT d.id FROM device_keys d JOIN group_members g ON g.name=d.name WHERE g.room=?`).all(peer).map(row=>row.id));
@@ -513,7 +572,7 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(!post&&p==='/api/chat'){
-      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
+      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
       const order=' ORDER BY id DESC LIMIT 100';
       const messages=(group?db.prepare(fields+'recipient=?'+order).all(peer)
         :db.prepare(fields+'(sender=? AND recipient=?) OR (sender=? AND recipient=?)'+order).all(me,peer,peer,me)).reverse();
@@ -533,7 +592,7 @@ http.createServer(async(req,res)=>{
           if(found)message.share={sender:JSON.parse(found.public_key),box:[found.recipient,found.nonce,found.box]};
         }
       }
-      const game=group?null:db.prepare('SELECT * FROM games WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1').get(me,peer,peer,me);
+      const game=group?null:presentGame(currentGame(me,peer),me);
       return reply({messages,game});
     }
     if(post&&p==='/api/send'){
@@ -568,17 +627,51 @@ http.createServer(async(req,res)=>{
     }
     if(post&&p==='/api/game'){
       if(group)fail(400,'Игра открывается в личном диалоге');
-      const {cell}=await json(req);
-      const game=db.prepare('SELECT * FROM games WHERE (a=? AND b=?) OR (a=? AND b=?) ORDER BY id DESC LIMIT 1').get(me,peer,peer,me);
-      if(cell===null){
-        if(game&&!game.result)fail(409,'Игра уже началась');
-        db.prepare("INSERT INTO games(a,b,board,turn) VALUES(?,?,'.........',?)").run(me,peer,me);
+      const {action,kind,id,move}=await json(req);
+      const game=currentGame(me,peer);
+      if(action==='start'){
+        if(!Object.hasOwn(gameKinds,kind))fail(400,'Выберите игру');
+        if(game&&!game.result)fail(409,'Сначала завершите текущую игру');
+        db.prepare('INSERT INTO minigames(a,b,kind,state,turn) VALUES(?,?,?,?,?)').run(me,peer,kind,JSON.stringify(initialGame(kind)),me);
       }else{
-        if(!game||game.result||game.turn!==me||!Number.isInteger(cell)||game.board[cell]!=='.')fail(409,'Этот ход недоступен');
-        const mark=game.a===me?'X':'O', board=game.board.slice(0,cell)+mark+game.board.slice(cell+1);
-        const result=wins.some(line=>line.every(i=>board[i]===mark))?me:board.includes('.')?null:'=';
-        db.prepare('UPDATE games SET board=?,turn=?,result=? WHERE id=?').run(board,peer,result,game.id);
+        if(!game||game.result||game.id!==id)fail(409,'Игра больше не активна');
+        if(action==='end')db.prepare("UPDATE minigames SET result='!' WHERE id=?").run(game.id);
+        else if(action==='move'){
+          const updated=gameMove(game,JSON.parse(game.state),me,move);
+          if(!updated)fail(400,'Этот ход недоступен');
+          db.prepare('UPDATE minigames SET state=?,turn=?,result=? WHERE id=?').run(JSON.stringify(updated.state),updated.turn,updated.result,game.id);
+        }else fail(400,'Выберите действие');
       }
+      return reply({game:presentGame(currentGame(me,peer),me)});
+    }
+    if(post&&(p==='/api/edit-message'||p==='/api/delete-message')){
+      const {id,text}=await json(req,86000);
+      if(!Number.isSafeInteger(id)||id<1)fail(400,'Сообщение не указано');
+      const message=db.prepare('SELECT sender,recipient,body FROM messages WHERE id=?').get(id);
+      if(!message||message.sender!==me||message.recipient!==peer)fail(404,'Сообщение не найдено');
+      const edit=p==='/api/edit-message';
+      if(edit&&(!message.body||!validEnvelope(text,82000)))fail(400,'Изменить можно только текстовое сообщение');
+      const ids=edit&&group?envelopeKeys(text):null;
+      db.exec('BEGIN');
+      try{
+        db.prepare('DELETE FROM group_key_shares WHERE message=?').run(id);
+        db.prepare('DELETE FROM group_key_sets WHERE message=?').run(id);
+        if(edit){
+          db.prepare('UPDATE messages SET body=? WHERE id=?').run(text,id);
+          db.prepare('INSERT OR REPLACE INTO message_edits VALUES(?,?)').run(id,Date.now());
+          if(ids)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(id,JSON.stringify(ids));
+        }else{
+          // Keep the conversation reachable when its last direct message is deleted.
+          if(!group){
+            const contact=db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)');
+            contact.run(me,peer);contact.run(peer,me);
+          }
+          for(const table of ['message_edits','encrypted_attachments','sticker_messages'])
+            db.prepare('DELETE FROM '+table+' WHERE message=?').run(id);
+          db.prepare('DELETE FROM messages WHERE id=?').run(id);
+        }
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({});
     }
     fail(404,'Страница не найдена');

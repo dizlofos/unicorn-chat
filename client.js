@@ -191,6 +191,7 @@ function renderContacts(){
  const key=JSON.stringify([contacts,me,peer,ownAvatar,version,selfProfile,[...pinned],filter]);
  if(key===listKey)return;
  listKey=key;
+ $('stickBot').hidden=filter!=='all';
  const shown=contacts.filter(person=>filter==='all'||(filter==='unread'?person.unread>0:person.isGroup));
  $('noContacts').hidden=shown.length>0;
  $('noContacts').textContent=filter==='unread'?'Новых сообщений нет.':filter==='groups'?'Групп пока нет.':'Найдите собеседника по его имени пользователя.';
@@ -234,6 +235,7 @@ function render(data){
   const bubble=document.createElement('article');
   bubble.className='bubble'+(message.sender===me?' mine':'');
   const account=me,target=peer, display=message.senderNick||message.sender;
+  let editable=message.body&&!message.body.startsWith('uc2:')?{text:message.body,reply:null}:null;
   let preview=message.body||message.filename||(message.sticker||message.encryptedAttachment==='sticker'?'Стикер':'Вложение');
   if(message.encryptedAttachment){
    if(message.encryptedAttachment==='sticker'){
@@ -259,9 +261,11 @@ function render(data){
    preview='Зашифрованное сообщение';
    getDevice().then(key=>secureChat.decrypt(message.body,account,target,message.sender,key,message.share))
     .then(value=>{
-     const {text,reply}=readText(value);preview=text;
-     content.replaceChildren();quote(content,reply);content.append(document.createTextNode(text));
-     if(message.sender!==account)translatedLine(content,text,message.id);
+     const {text,reply}=readText(value);editable={text,reply};preview=text;
+     content.replaceChildren();quote(content,reply);
+     if(renderPackMessage(content,text))preview='Стикерпак';
+     else{content.append(document.createTextNode(text));if(message.sender!==account)translatedLine(content,text,message.id+':'+(message.edited||0));}
+     if(edit)edit.hidden=false;
     })
     .catch(()=>content.textContent=target.startsWith('#')?'Ожидаем ключ от участника группы':'Недоступно на этом устройстве');
   }else if(message.filename){
@@ -271,28 +275,25 @@ function render(data){
    if(message.sender!==me)translatedLine(bubble,message.body,message.id);
   }
   const meta=document.createElement('small');
-  meta.textContent=new Date(message.created).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'});
+  meta.textContent=new Date(message.created).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})+(message.edited?' · изменено':'');
   const tools=document.createElement('div');tools.className='message-tools';
   const reply=document.createElement('button');reply.type='button';reply.className='reply-button';reply.textContent='Ответить';
   reply.onclick=()=>{setReply({sender:display,preview:preview.slice(0,140)});draft.focus();};
-  tools.append(profileLink({name:message.sender,nickname:display}),meta,reply);bubble.append(tools);
+  tools.append(profileLink({name:message.sender,nickname:display}),meta,reply);
+  let edit=null;
+  if(message.sender===account){
+   edit=document.createElement('button');edit.type='button';edit.className='reply-button';edit.textContent='Изменить';edit.hidden=!editable;
+   edit.onclick=()=>{if(editable)openEditor(message.id,account,target,editable);};
+   const remove=document.createElement('button');remove.type='button';remove.className='reply-button';remove.textContent='Удалить';
+   remove.onclick=()=>{if(confirm('Удалить сообщение у всех участников?'))act(()=>api(route('delete-message',target),{id:message.id}));};
+   tools.append(edit,remove);
+  }
+  bubble.append(tools);
   return separator?[separator,bubble]:[bubble];
  }));
  log.scrollTop=nearEnd?log.scrollHeight:oldTop;
  updateScroll();
- const g=data.game;
- $('game').hidden=!g;
- $('start').disabled=!!g&&!g.result;
- if(!g)return;
- const active=!g.result&&g.turn===me;
- $('gameStatus').textContent=g.result==='='?'Ничья':g.result?g.result===me?'Вы победили!':'Победил '+g.result:active?'Ваш ход':'Ходит '+g.turn;
- $('board').replaceChildren(...Array.from(g.board,(mark,index)=>{
-  const button=document.createElement('button');
-  button.textContent=mark==='.'?'·':mark==='X'?'✦':'○';
-  button.setAttribute('aria-label','Клетка '+(index+1)+(mark==='.'?', свободна':', занята'));
-  button.disabled=!active||mark!=='.';
-  button.onclick=()=>act(()=>api(route('game'),{cell:index}));return button;
- }));
+ games.render(data.game);
 }
 async function refresh(){
  if(idle||addingAccount)return;
@@ -331,7 +332,7 @@ function choose(name){
  else if(peer)drafts.delete(peer);
  generation++;peer=name;rendered='';latestShown=0;
  $('workspace').classList.toggle('selected',!!name);
- $('messages').replaceChildren();$('game').hidden=true;
+ $('messages').replaceChildren();games.render(null);
  $('compose').hidden=!name;$('start').disabled=!name;
  const saved=drafts.get(name);
  draft.value=saved?.text||'';setReply(saved?.reply||null);
@@ -379,7 +380,6 @@ $('resendLogin').onclick=()=>{
  });
 };
 $('logout').onclick=()=>act(async()=>{await voice.end(true);await api('logout',{});resetAccount();});
-$('start').onclick=()=>act(()=>api(route('game'),{cell:null}));
 draft.addEventListener('keydown',event=>{
  if(event.key!=='Enter'||event.shiftKey||event.isComposing||!matchMedia('(pointer:fine)').matches)return;
  event.preventDefault();
@@ -465,7 +465,7 @@ security.onsubmit=event=>{
  });
 };
 function resetAccount(){
- voice.reset();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
+ voice.reset();for(const id of ['editMessage','stickerDialog','stickDialog','gameMenu'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
  translations.clear();listKey='';$('notice').hidden=true;$('cancelAdd').hidden=true;
  choose('');drafts.clear();readThrough.clear();
 }
@@ -528,7 +528,7 @@ async function inbox(account,stamp){
  let content='Новое сообщение';
  if(previews){
   if(latest.body.startsWith('uc2:')){
-   try{content=readText(await secureChat.decrypt(latest.body,account,target,sender,await getDevice())).text.slice(0,120);}
+   try{content=readText(await secureChat.decrypt(latest.body,account,target,sender,await getDevice())).text.slice(0,120);if(/^stick:[a-f0-9]{32}$/.test(content))content='Стикерпак';}
    catch{content='Зашифрованное сообщение';}
   }else content=latest.body||latest.filename||(latest.sticker||latest.encryptedAttachment==='sticker'?'Стикер':'Вложение');
  }
@@ -549,35 +549,139 @@ async function inbox(account,stamp){
   }
  }
 }
-const stickerDialog=$('stickerDialog');
-async function loadStickers(){
- const {stickers}=await api('stickers');
- const target=peer;
- $('stickers').replaceChildren(...stickers.map(({id})=>{
+const editor=$('editMessage'), editForm=$('editMessageForm');
+let editing=null;
+function openEditor(id,account,target,value){
+ editing={id,account,target,reply:value.reply};
+ editForm.elements.text.value=value.text;$('editError').hidden=true;editor.showModal();
+}
+$('cancelEdit').onclick=()=>editor.close();
+editor.onclose=()=>{editing=null;editForm.reset();};
+editForm.onsubmit=async event=>{
+ event.preventDefault();
+ const current=editing,text=editForm.elements.text.value.trim();
+ if(!current||!text||current.account!==me)return;
+ const button=editForm.querySelector('button');button.disabled=true;
+ try{
+  const {id,account,target,reply}=current;
+  const envelope=await encryptFor(reply?JSON.stringify({format:'unicorn-reply-v1',text,reply}):text,account,target);
+  if(account!==me)throw new Error('Аккаунт изменился');
+  await api(route('edit-message',target),{id,text:envelope});
+  translations.clear();
+  editor.close();refresh();
+ }catch(err){$('editError').textContent=err.message;$('editError').hidden=false;}
+ finally{button.disabled=false;}
+};
+const stickerDialog=$('stickerDialog'), stickDialog=$('stickDialog');
+let packs=[];
+function selectPacks(select,selected=select.value,legacy=false){
+ const options=packs.map(pack=>new Option(pack.title+(pack.own?'':' · сохранён'),pack.id));
+ if(legacy)options.unshift(new Option('Ранее созданные',''));
+ select.replaceChildren(...options);
+ if(options.some(option=>option.value===selected))select.value=selected;
+}
+async function loadPacks(){
+ const result=await api('packs');packs=result.packs;
+}
+function stickerStatus(id,text=''){
+ $(id).textContent=text;$(id).hidden=!text;
+}
+async function stickerAction(id,fn){
+ stickerStatus(id);
+ try{await fn();}catch(err){stickerStatus(id,err.message);}
+}
+function renderPackMessage(parent,text){
+ if(!/^stick:[a-f0-9]{32}$/.test(text))return false;
+ const card=document.createElement('div');card.className='pack-card';
+ const label=document.createElement('strong');label.textContent='Стикерпак';
+ const save=document.createElement('button');save.type='button';save.className='alt';save.textContent='Сохранить пак';
+ save.onclick=()=>act(async()=>{await api('pack-save',{code:text});save.textContent='Сохранён';save.disabled=true;});
+ card.append(label,save);parent.append(card);
+ return true;
+}
+async function loadStickers(manage=false){
+ const select=$(manage?'managePack':'sendPack'), id=select.value;
+ const container=$(manage?'manageItems':'stickers'), target=peer;
+ const current=packs.find(item=>item.id===id);
+ $('uploadSticker').hidden=!manage||!current?.own;
+ $('sharePack').hidden=!manage||!current;
+ if(manage){
+  $('packCode').value=current?'stick:'+current.id:'';
+  const chat=$('sharePackForm').elements.target;
+  const selected=chat.value;
+  chat.replaceChildren(new Option('Выберите диалог',''),...contacts.map(person=>new Option(accountName(person),person.name)));
+  if(contacts.some(item=>item.name===selected))chat.value=selected;
+ }
+ if(manage&&!id){container.replaceChildren();return;}
+ const {stickers}=await api('stickers'+(id?'?pack='+encodeURIComponent(id):''));
+ if(select.value!==id)return;
+ container.replaceChildren(...stickers.map(({id})=>{
   const tile=document.createElement('div');tile.className='sticker-tile';
-  const send=document.createElement('button');send.className='alt';send.setAttribute('aria-label','Отправить стикер');
-  const image=document.createElement('img');image.alt='Стикер';image.src='/api/sticker-image?id='+id;send.append(image);
-  send.onclick=()=>stickerAction(async()=>{
-   const account=me,response=await fetch('/api/sticker-image?id='+id);
-   if(!response.ok)throw new Error('Стикер недоступен');
-   const image=await response.blob();
-   await sendAttachment(new File([image],'sticker',{type:image.type}),'sticker',target,account);
-   stickerDialog.close();refresh();
-  });
-  const remove=document.createElement('button');remove.className='alt';remove.textContent='Удалить';
-  remove.onclick=()=>stickerAction(async()=>{await api('sticker-remove',{id});await loadStickers();});
-  tile.append(send,remove);return tile;
+  const image=document.createElement('img');image.alt='Стикер';image.src='/api/sticker-image?id='+id;
+  if(manage){
+   tile.append(image);
+   if(current?.own){
+    const remove=document.createElement('button');remove.type='button';remove.className='alt';remove.textContent='Удалить';
+    remove.onclick=()=>stickerAction('stickStatus',async()=>{await api('sticker-remove',{id});await loadStickers(true);});
+    tile.append(remove);
+   }
+  }else{
+   const send=document.createElement('button');send.type='button';send.className='alt';send.setAttribute('aria-label','Отправить стикер');
+   send.append(image);
+   send.onclick=()=>stickerAction('stickerStatus',async()=>{
+    const account=me,response=await fetch('/api/sticker-image?id='+id);
+    if(!response.ok)throw new Error('Стикер недоступен');
+    const blob=await response.blob();
+    await sendAttachment(new File([blob],'sticker',{type:blob.type}),'sticker',target,account);
+    stickerDialog.close();refresh();
+   });
+   tile.append(send);
+  }
+  return tile;
  }));
+ if(!stickers.length)stickerStatus(manage?'stickStatus':'stickerStatus','В этом паке пока нет стикеров.');
 }
-async function stickerAction(fn){
- $('stickerStatus').hidden=true;
- try{await fn();}catch(err){$('stickerStatus').textContent=err.message;$('stickerStatus').hidden=false;}
-}
-$('stickerButton').onclick=()=>{stickerDialog.showModal();stickerAction(loadStickers);};
+$('stickerButton').onclick=()=>{
+ stickerDialog.showModal();
+ stickerAction('stickerStatus',async()=>{await loadPacks();selectPacks($('sendPack'),packs[0]?.id||'',true);await loadStickers();});
+};
 $('closeStickers').onclick=()=>stickerDialog.close();
+$('sendPack').onchange=()=>stickerAction('stickerStatus',loadStickers);
+$('stickBot').onclick=()=>{
+ stickDialog.showModal();
+ stickerAction('stickStatus',async()=>{await loadPacks();selectPacks($('managePack'));await loadStickers(true);});
+};
+$('closeStick').onclick=()=>stickDialog.close();
+$('managePack').onchange=()=>stickerAction('stickStatus',()=>loadStickers(true));
+$('newPackForm').onsubmit=event=>{
+ event.preventDefault();const form=event.target;
+ stickerAction('stickStatus',async()=>{
+  const result=await api('packs',{title:form.elements.title.value});
+  form.reset();await loadPacks();selectPacks($('managePack'),result.id);await loadStickers(true);
+ });
+};
+$('savePackForm').onsubmit=event=>{
+ event.preventDefault();const form=event.target;
+ stickerAction('stickStatus',async()=>{
+  const result=await api('pack-save',{code:form.elements.code.value});
+  form.reset();await loadPacks();selectPacks($('managePack'),result.id);await loadStickers(true);
+  stickerStatus('stickStatus','Пак сохранён.');
+ });
+};
+$('sharePackForm').onsubmit=event=>{
+ event.preventDefault();
+ const account=me,target=event.target.elements.target.value,id=$('managePack').value;
+ if(!target||!id)return;
+ stickerAction('stickStatus',async()=>{
+  const text=await encryptFor('stick:'+id,account,target);
+  if(me!==account)throw new Error('Аккаунт изменился');
+  await api(route('send',target),{text});
+  stickDialog.close();choose(target);refresh();
+ });
+};
 $('stickerFile').onchange=event=>{
- const file=event.target.files[0];event.target.value='';
- if(file)stickerAction(async()=>{await api('stickers',file);await loadStickers();});
+ const file=event.target.files[0], pack=$('managePack').value;event.target.value='';
+ if(file&&pack)stickerAction('stickStatus',async()=>{await api('stickers?pack='+encodeURIComponent(pack),file);await loadStickers(true);});
 };
 const groupDialog=$('groupDialog'), groupForm=$('groupForm');
 $('newGroup').onclick=()=>{
@@ -620,12 +724,16 @@ async function shareGroupHistory(messages,own,account,target,stamp){
     }
     const boxes=await secureChat.shareKeys(envelope,account,target,message.sender,own,missing);
     if(stamp!==generation||account!==me)return;
-    await api(route('group-share',target),{id:message.id,source:own.id,boxes});
+    await api(route('group-share',target),{id:message.id,source:own.id,boxes,revision:message.edited||0});
     shared++;
    }catch{}
   }
  }catch{}finally{sharing=false;}
 }
+const games=createUnicornGames({
+ api,route,act,
+ identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer}),
+});
 const voice=createUnicornCalls({
  api, encryptFor, getDevice,
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup}),

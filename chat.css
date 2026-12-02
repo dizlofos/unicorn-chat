@@ -136,3 +136,6 @@ dialog form button { margin-top:5px }
   .compose .upload { font-size:.85rem }
 }
 .messages::before { content:""; margin-top:auto }
+.game{max-height:min(42dvh,350px);overflow:auto}.game-top,.game-choices{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.game-top strong{flex:1;min-width:135px}.game-top button,.game-choices button{padding:5px 8px}.game-choices{margin:8px 0 12px}.board{width:max-content;max-width:100%;grid-template-columns:repeat(var(--columns,3),minmax(24px,34px));gap:4px}.board button{height:34px}.board .token{display:grid;place-items:center;min-height:28px;border-radius:6px;background:var(--selected)}.board .token.o{background:var(--panel)}.board .wide{grid-column:1/-1}.board.inline{display:flex;flex-wrap:wrap}.bot-entry{grid-template-columns:44px minmax(0,1fr) auto}.bot-entry .avatar{background:var(--accent);color:var(--on-accent)}#editMessage textarea{width:100%;resize:vertical}.pack-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pack-card button{padding:5px 8px}.stickers:empty{display:none}#newPackForm,#savePackForm{margin-bottom:10px}
+.upload{position:relative}
+.upload input{top:0;left:0;pointer-events:none;clip-path:inset(50%)}
