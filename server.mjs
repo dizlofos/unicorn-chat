@@ -51,6 +51,17 @@ CREATE TABLE IF NOT EXISTS message_edits(message INTEGER PRIMARY KEY, edited INT
 CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, owner TEXT, title TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sticker_pack_items(pack TEXT, sticker INTEGER UNIQUE);
 CREATE TABLE IF NOT EXISTS saved_sticker_packs(account TEXT, pack TEXT, PRIMARY KEY(account,pack));`);
+db.exec(`CREATE TABLE IF NOT EXISTS presence(account TEXT PRIMARY KEY, seen INTEGER NOT NULL DEFAULT 0, dnd INTEGER NOT NULL DEFAULT 0);`);
+const presenceFor=account=>db.prepare('SELECT seen AS lastSeen,dnd FROM presence WHERE account=?').get(account)
+  ||{lastSeen:0,dnd:0};
+const messageReactions=['❤️','👍','👎','🔥','🥰','👏','😁','🎉','😮','😢','🤔','💯'];
+db.exec(`CREATE TABLE IF NOT EXISTS message_reactions(message INTEGER, account TEXT, emoji TEXT NOT NULL, PRIMARY KEY(message,account));
+CREATE TABLE IF NOT EXISTS message_pins(chat TEXT PRIMARY KEY, message INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS message_pins_message ON message_pins(message);
+CREATE TABLE IF NOT EXISTS message_id_sequence(slot INTEGER PRIMARY KEY CHECK(slot=1), last INTEGER NOT NULL);
+INSERT OR IGNORE INTO message_id_sequence SELECT 1,COALESCE(MAX(id),0) FROM messages;
+CREATE TRIGGER IF NOT EXISTS keep_message_id_sequence AFTER INSERT ON messages
+  BEGIN UPDATE message_id_sequence SET last=MAX(last,NEW.id) WHERE slot=1; END;`);
 const packId=value=>typeof value==='string'&&/^[a-f0-9]{32}$/.test(value);
 function accessiblePack(account,id){
   return db.prepare(`SELECT p.id,p.title,p.owner=? AS own FROM sticker_packs p WHERE id=? AND
@@ -350,11 +361,18 @@ http.createServer(async(req,res)=>{
       if(person&&!knows(me,person.name))person.avatar=false;
       return reply({person});
     }
+    if(post&&p==='/api/presence'){
+      const {dnd}=await json(req);
+      if(typeof dnd!=='boolean')fail(400,'Выберите статус');
+      db.prepare(`INSERT INTO presence(account,seen,dnd) VALUES(?,?,?) ON CONFLICT(account)
+        DO UPDATE SET dnd=excluded.dnd`).run(me,Date.now(),Number(dnd));
+      return reply({});
+    }
     if(!post&&p==='/api/profile'){
       const target=url.searchParams.get('name')||me;
       const person=knows(me,target)&&publicProfile(target);
       if(!person)fail(404,'Профиль не найден');
-      return reply({person});
+      return reply({person:{...person,...presenceFor(target)}});
     }
     if(post&&p==='/api/contact'){
       const {username}=await json(req);
@@ -375,15 +393,20 @@ http.createServer(async(req,res)=>{
       return reply({person:publicProfile(me)});
     }
     if(!post&&p==='/api/people'){
+      const now=Date.now();
+      if(url.searchParams.get('active')==='1'&&now-presenceFor(me).lastSeen>=10000)
+        db.prepare(`INSERT INTO presence(account,seen) VALUES(?,?) ON CONFLICT(account)
+          DO UPDATE SET seen=excluded.seen`).run(me,now);
       const people=db.prepare(`WITH visible(name) AS (
         SELECT target FROM contacts WHERE owner=? UNION
         SELECT recipient FROM messages WHERE sender=? UNION
         SELECT sender FROM messages WHERE recipient=?
       )
-      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,
+      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,ap.seen AS lastSeen,ap.dnd,
         (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest,
         (SELECT COUNT(*) FROM messages m WHERE m.sender=i.account AND m.recipient=? AND m.id>COALESCE(r.cursor,0)) AS unread
       FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account
+      LEFT JOIN presence ap ON ap.account=i.account
       LEFT JOIN chat_reads r ON r.account=? AND r.peer=i.account WHERE i.account<>?`).all(me,me,me,me,me,me,me,me);
       const rooms=db.prepare(`SELECT gm.room AS name,g.title,1 AS isGroup,
         (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest,
@@ -391,7 +414,7 @@ http.createServer(async(req,res)=>{
         FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id
         LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
-      return reply({me,self:publicProfile(me),people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
+      return reply({me,self:{...publicProfile(me),...presenceFor(me)},now,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
     }
     if(!post&&p==='/api/avatar'){
       const target=url.searchParams.get('name');
@@ -530,9 +553,37 @@ http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.filename)});
       return res.end(file.file);
     }
+    if(!post&&p==='/api/message-link'){
+      const id=Number(url.searchParams.get('id'));
+      const message=Number.isSafeInteger(id)&&id>0&&db.prepare('SELECT sender,recipient FROM messages WHERE id=?').get(id);
+      if(!canRead(message,me))fail(404,'Сообщение недоступно');
+      return reply({peer:isGroup(message.recipient)||message.sender===me?message.recipient:message.sender});
+    }
     const peer=url.searchParams.get('peer');
     pair(me,peer);
     const group=isGroup(peer);
+    const chatKey=JSON.stringify(group?[peer]:[me,peer].sort());
+    const inChat=group?'recipient=?':'((sender=? AND recipient=?) OR (sender=? AND recipient=?))';
+    const chatArgs=group?[peer]:[me,peer,peer,me];
+    if(post&&(p==='/api/react-message'||p==='/api/pin-message')){
+      const {id,emoji,pinned}=await json(req);
+      if(!Number.isSafeInteger(id)||id<1)fail(400,'Некорректное сообщение');
+      if(!db.prepare('SELECT 1 FROM messages WHERE id=? AND '+inChat).get(id,...chatArgs))
+        fail(404,'Сообщение не найдено');
+      if(p==='/api/react-message'){
+        if(emoji===null)db.prepare('DELETE FROM message_reactions WHERE message=? AND account=?').run(id,me);
+        else if(messageReactions.includes(emoji)){
+          db.prepare(`INSERT INTO message_reactions VALUES(?,?,?) ON CONFLICT(message,account)
+            DO UPDATE SET emoji=excluded.emoji`).run(id,me,emoji);
+        }else fail(400,'Выберите реакцию');
+      }else if(pinned===true){
+        db.prepare(`INSERT INTO message_pins VALUES(?,?) ON CONFLICT(chat)
+          DO UPDATE SET message=excluded.message`).run(chatKey,id);
+      }else if(pinned===false){
+        db.prepare('DELETE FROM message_pins WHERE chat=? AND message=?').run(chatKey,id);
+      }else fail(400,'Укажите действие');
+      return reply({});
+    }
     if(post&&p==='/api/read'){
       const {id}=await json(req);
       if(!Number.isSafeInteger(id)||id<1)fail(400,'Некорректное сообщение');
@@ -574,8 +625,27 @@ http.createServer(async(req,res)=>{
     if(!post&&p==='/api/chat'){
       const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
       const order=' ORDER BY id DESC LIMIT 100';
-      const messages=(group?db.prepare(fields+'recipient=?'+order).all(peer)
-        :db.prepare(fields+'(sender=? AND recipient=?) OR (sender=? AND recipient=?)'+order).all(me,peer,peer,me)).reverse();
+      const messages=db.prepare(fields+inChat+order).all(...chatArgs).reverse();
+      const latest=messages.at(-1)?.id||0;
+      const focus=Number(url.searchParams.get('message'));
+      const pinned=db.prepare('SELECT message FROM message_pins WHERE chat=?').get(chatKey)?.message||null;
+      for(const id of new Set([focus,pinned])){
+        if(!Number.isSafeInteger(id)||id<1||messages.some(message=>message.id===id))continue;
+        const older=db.prepare(fields+'id=? AND '+inChat).get(id,...chatArgs);
+        if(older)messages.push(older);
+      }
+      messages.sort((a,b)=>a.id-b.id);
+      if(messages.length){
+        const byId=new Map(messages.map(message=>[message.id,message]));
+        const rows=db.prepare(`SELECT message,emoji,COUNT(*) AS count,MAX(account=?) AS mine
+          FROM message_reactions WHERE message IN (${messages.map(()=>'?').join(',')})
+          GROUP BY message,emoji ORDER BY emoji`).all(me,...byId.keys());
+        for(const {message,...reaction} of rows){
+          const item=byId.get(message);
+          (item.reactions??=[]).push(reaction);
+        }
+      }
+      const readByPeer=group?0:(db.prepare('SELECT cursor FROM chat_reads WHERE account=? AND peer=?').get(peer,me)?.cursor||0);
       if(group){
         const device=url.searchParams.get('device');
         const own=keyId(device)&&db.prepare('SELECT 1 FROM device_keys WHERE id=? AND name=?').get(device,me);
@@ -593,7 +663,7 @@ http.createServer(async(req,res)=>{
         }
       }
       const game=group?null:presentGame(currentGame(me,peer),me);
-      return reply({messages,game});
+      return reply({messages,game,latest,pinned,readByPeer});
     }
     if(post&&p==='/api/send'){
       const {text}=await json(req,86000);
@@ -601,7 +671,7 @@ http.createServer(async(req,res)=>{
       const ids=group?envelopeKeys(text):null;
       db.exec('BEGIN');
       try{
-        const result=db.prepare('INSERT INTO messages(sender,recipient,body,created) VALUES(?,?,?,?)').run(me,peer,text,Date.now());
+        const result=db.prepare('INSERT INTO messages(id,sender,recipient,body,created) VALUES((SELECT last+1 FROM message_id_sequence WHERE slot=1),?,?,?,?)').run(me,peer,text,Date.now());
         if(ids)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(result.lastInsertRowid,JSON.stringify(ids));
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}
@@ -618,7 +688,7 @@ http.createServer(async(req,res)=>{
       if(used+file.length>128*1024*1024)fail(413,'Хранилище аккаунта заполнено');
       db.exec('BEGIN');
       try{
-        const result=db.prepare("INSERT INTO messages(sender,recipient,body,file,created) VALUES(?,?,'',?,?)").run(me,peer,file,Date.now());
+        const result=db.prepare("INSERT INTO messages(id,sender,recipient,body,file,created) VALUES((SELECT last+1 FROM message_id_sequence WHERE slot=1),?,?,'',?,?)").run(me,peer,file,Date.now());
         db.prepare('INSERT INTO encrypted_attachments VALUES(?,?)').run(result.lastInsertRowid,kind);
         if(ids)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(result.lastInsertRowid,JSON.stringify(ids));
         db.exec('COMMIT');
@@ -645,30 +715,37 @@ http.createServer(async(req,res)=>{
       return reply({game:presentGame(currentGame(me,peer),me)});
     }
     if(post&&(p==='/api/edit-message'||p==='/api/delete-message')){
-      const {id,text}=await json(req,86000);
-      if(!Number.isSafeInteger(id)||id<1)fail(400,'Сообщение не указано');
-      const message=db.prepare('SELECT sender,recipient,body FROM messages WHERE id=?').get(id);
-      if(!message||message.sender!==me||message.recipient!==peer)fail(404,'Сообщение не найдено');
+      const {id,text,ids}=await json(req,86000);
       const edit=p==='/api/edit-message';
-      if(edit&&(!message.body||!validEnvelope(text,82000)))fail(400,'Изменить можно только текстовое сообщение');
-      const ids=edit&&group?envelopeKeys(text):null;
+      const selected=edit||ids===undefined?[id]:ids;
+      if(!Array.isArray(selected)||!selected.length||selected.length>102
+        ||!selected.every(value=>Number.isSafeInteger(value)&&value>0))fail(400,'Сообщение не указано');
+      const find=db.prepare('SELECT body FROM messages WHERE id=? AND sender=? AND recipient=?');
+      for(const value of new Set(selected)){
+        const message=find.get(value,me,peer);
+        if(!message)fail(404,'Сообщение не найдено');
+        if(edit&&(!message.body||!validEnvelope(text,82000)))fail(400,'Изменить можно только текстовое сообщение');
+      }
+      const keys=edit&&group?envelopeKeys(text):null;
       db.exec('BEGIN');
       try{
-        db.prepare('DELETE FROM group_key_shares WHERE message=?').run(id);
-        db.prepare('DELETE FROM group_key_sets WHERE message=?').run(id);
-        if(edit){
-          db.prepare('UPDATE messages SET body=? WHERE id=?').run(text,id);
-          db.prepare('INSERT OR REPLACE INTO message_edits VALUES(?,?)').run(id,Date.now());
-          if(ids)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(id,JSON.stringify(ids));
-        }else{
+        if(!edit&&!group){
           // Keep the conversation reachable when its last direct message is deleted.
-          if(!group){
-            const contact=db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)');
-            contact.run(me,peer);contact.run(peer,me);
+          const contact=db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)');
+          contact.run(me,peer);contact.run(peer,me);
+        }
+        for(const value of new Set(selected)){
+          db.prepare('DELETE FROM group_key_shares WHERE message=?').run(value);
+          db.prepare('DELETE FROM group_key_sets WHERE message=?').run(value);
+          if(edit){
+            db.prepare('UPDATE messages SET body=? WHERE id=?').run(text,value);
+            db.prepare('INSERT OR REPLACE INTO message_edits VALUES(?,?)').run(value,Date.now());
+            if(keys)db.prepare('INSERT INTO group_key_sets VALUES(?,?)').run(value,JSON.stringify(keys));
+          }else{
+            for(const table of ['message_edits','encrypted_attachments','sticker_messages','message_pins','message_reactions'])
+              db.prepare('DELETE FROM '+table+' WHERE message=?').run(value);
+            db.prepare('DELETE FROM messages WHERE id=?').run(value);
           }
-          for(const table of ['message_edits','encrypted_attachments','sticker_messages'])
-            db.prepare('DELETE FROM '+table+' WHERE message=?').run(id);
-          db.prepare('DELETE FROM messages WHERE id=?').run(id);
         }
         db.exec('COMMIT');
       }catch(error){db.exec('ROLLBACK');throw error;}

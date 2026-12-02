@@ -139,3 +139,37 @@ dialog form button { margin-top:5px }
 .game{max-height:min(42dvh,350px);overflow:auto}.game-top,.game-choices{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.game-top strong{flex:1;min-width:135px}.game-top button,.game-choices button{padding:5px 8px}.game-choices{margin:8px 0 12px}.board{width:max-content;max-width:100%;grid-template-columns:repeat(var(--columns,3),minmax(24px,34px));gap:4px}.board button{height:34px}.board .token{display:grid;place-items:center;min-height:28px;border-radius:6px;background:var(--selected)}.board .token.o{background:var(--panel)}.board .wide{grid-column:1/-1}.board.inline{display:flex;flex-wrap:wrap}.bot-entry{grid-template-columns:44px minmax(0,1fr) auto}.bot-entry .avatar{background:var(--accent);color:var(--on-accent)}#editMessage textarea{width:100%;resize:vertical}.pack-card{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.pack-card button{padding:5px 8px}.stickers:empty{display:none}#newPackForm,#savePackForm{margin-bottom:10px}
 .upload{position:relative}
 .upload input{top:0;left:0;pointer-events:none;clip-path:inset(50%)}
+
+.contact-presence { display:block; font-size:.76rem; font-weight:500; color:var(--muted) }
+.contact-presence[data-online=true] { color:var(--accent) }
+.message-menu {
+  position:fixed; z-index:20; width:min(21rem,calc(100vw - 16px)); max-height:calc(100dvh - 16px); overflow:auto;
+  padding:6px; border:1px solid var(--border); border-radius:15px; background:var(--panel);
+  box-shadow:0 12px 30px var(--shadow);
+}
+.message-menu button,.message-reactions button,.message-more {
+  color:var(--text); background:var(--panel-soft); padding:4px 8px; border-radius:8px;
+}
+.message-menu button:hover:not(:disabled),.message-reactions button:hover:not(:disabled),.message-more:hover:not(:disabled) {
+  background:var(--panel-hover);
+}
+.message-menu button[aria-pressed=true],.message-reactions button[aria-pressed=true] {
+  background:var(--selected); border-color:var(--accent);
+}
+.reaction-choices { display:grid; grid-template-columns:repeat(8,minmax(0,1fr)); gap:2px; padding:2px }
+.reaction-choices button { min-height:34px; padding:0; font-size:clamp(.88rem,4vw,1.15rem) }
+.message-actions { display:grid; gap:2px; padding-top:5px }
+.message-actions button { min-height:36px; text-align:left; background:transparent }
+.message-receipt { border-top:1px solid var(--border); margin-top:5px; padding:7px; color:var(--muted); font-size:.82rem }
+.message-more { min-width:28px; padding:0 5px; line-height:1.55 }
+.message-reactions { display:flex; flex-wrap:wrap; gap:4px; padding-top:6px }
+.message-reactions button { padding:1px 5px; font-size:.85rem }
+.pinned-message { display:block; width:100%; text-align:left; color:var(--text); border-radius:0; border-bottom:1px solid var(--border) }
+.selection-bar { display:flex; flex-wrap:wrap; align-items:center; gap:5px; padding:5px 9px; background:var(--panel); font-size:.88rem }
+.selection-bar span { margin-right:auto }
+.selection-bar button { padding:4px 7px }
+.bubble.message-chosen,.bubble.message-highlight { box-shadow:inset 0 0 0 2px var(--accent) }
+.forward-label { margin-bottom:4px; color:var(--muted); font-size:.82rem; font-weight:650 }
+#forwardTarget { display:block; width:100%; margin-top:5px }
+#forwardError:empty { display:none }
+.clipboard-helper { position:fixed; left:-10000px; top:0 }
