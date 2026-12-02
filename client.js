@@ -13,7 +13,7 @@ const selectedContact=()=>contacts.find(item=>item.name===peer);
 const lastSeenFormat=new Intl.RelativeTimeFormat('ru',{numeric:'always'});
 let serverClockOffset=0, profilePresence=null;
 function presenceText(person){
- if(!person?.lastSeen)return 'Статус неизвестен';
+ if(!Number.isFinite(person?.lastSeen)||person.lastSeen<=0)return 'Не в сети';
  const elapsed=Math.max(0,Date.now()+serverClockOffset-person.lastSeen);
  if(elapsed<35000)return person.dnd?'Не беспокоить':'В сети';
  const minutes=Math.floor(elapsed/60000);
@@ -619,7 +619,7 @@ async function refresh(){
   if($('profileDialog').open&&profilePresence){
    const profileAccount=profilePresence.name;
    const live=profileAccount===me?selfProfile:contacts.find(item=>item.name===profileAccount);
-   $('publicPresence').textContent=presenceText(live||profilePresence);
+   $('publicPresence').textContent=presenceText(live?.lastSeen?live:profilePresence);
   }
   if(!deviceKey||deviceAccount!==me)getDevice().catch(()=>{});
   await inbox(data.me,stamp);
@@ -1071,6 +1071,7 @@ const voice=createUnicornCalls({
 });
 refresh();
 setInterval(refresh,1500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 
 const installButton=$('install');
 let installPrompt;

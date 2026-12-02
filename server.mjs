@@ -55,6 +55,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS presence(account TEXT PRIMARY KEY, seen INTE
 const presenceFor=account=>db.prepare('SELECT seen AS lastSeen,dnd FROM presence WHERE account=?').get(account)
   ||{lastSeen:0,dnd:0};
 const messageReactions=['❤️','👍','👎','🔥','🥰','👏','😁','🎉','😮','😢','🤔','💯'];
+const touchPresence=db.prepare(`INSERT INTO presence(account,seen) VALUES(?,?) ON CONFLICT(account)
+  DO UPDATE SET seen=excluded.seen WHERE excluded.seen-presence.seen>=10000`);
 db.exec(`CREATE TABLE IF NOT EXISTS message_reactions(message INTEGER, account TEXT, emoji TEXT NOT NULL, PRIMARY KEY(message,account));
 CREATE TABLE IF NOT EXISTS message_pins(chat TEXT PRIMARY KEY, message INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS message_pins_message ON message_pins(message);
@@ -265,6 +267,7 @@ http.createServer(async(req,res)=>{
         (SELECT token FROM device_sessions WHERE device=?)`).run(name,deviceToken);
       db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(activeToken,name,now+604800000);
       db.prepare('INSERT INTO device_sessions VALUES(?,?)').run(deviceToken,activeToken);
+      touchPresence.run(name,Date.now());
       res.setHeader('Set-Cookie',[cookie('session',activeToken),cookie('device',deviceToken)]);
       return reply({name});
     }
@@ -275,6 +278,7 @@ http.createServer(async(req,res)=>{
       const target=device&&typeof name==='string'&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE d.device=? AND s.name=? AND s.expires>?`).get(device,name,Date.now());
       if(!target)fail(404,'Аккаунт не найден на этом устройстве');
+      touchPresence.run(name,Date.now());
       res.setHeader('Set-Cookie',cookie('session',target.token));
       return reply({name});
     }
@@ -365,7 +369,7 @@ http.createServer(async(req,res)=>{
       const {dnd}=await json(req);
       if(typeof dnd!=='boolean')fail(400,'Выберите статус');
       db.prepare(`INSERT INTO presence(account,seen,dnd) VALUES(?,?,?) ON CONFLICT(account)
-        DO UPDATE SET dnd=excluded.dnd`).run(me,Date.now(),Number(dnd));
+        DO UPDATE SET seen=excluded.seen,dnd=excluded.dnd`).run(me,Date.now(),Number(dnd));
       return reply({});
     }
     if(!post&&p==='/api/profile'){
@@ -379,7 +383,7 @@ http.createServer(async(req,res)=>{
       const match=typeof username==='string'&&db.prepare('SELECT account FROM identities WHERE username=?').get(username);
       if(!match||match.account===me)fail(404,'Аккаунт не найден');
       db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)').run(me,match.account);
-      return reply({person:publicProfile(match.account)});
+      return reply({person:{...publicProfile(match.account),...presenceFor(match.account)}});
     }
     if(post&&p==='/api/profile'){
       const {username,nickname}=await json(req), now=Date.now();
@@ -394,15 +398,13 @@ http.createServer(async(req,res)=>{
     }
     if(!post&&p==='/api/people'){
       const now=Date.now();
-      if(url.searchParams.get('active')==='1'&&now-presenceFor(me).lastSeen>=10000)
-        db.prepare(`INSERT INTO presence(account,seen) VALUES(?,?) ON CONFLICT(account)
-          DO UPDATE SET seen=excluded.seen`).run(me,now);
+      if(url.searchParams.get('active')!=='0')touchPresence.run(me,now);
       const people=db.prepare(`WITH visible(name) AS (
         SELECT target FROM contacts WHERE owner=? UNION
         SELECT recipient FROM messages WHERE sender=? UNION
         SELECT sender FROM messages WHERE recipient=?
       )
-      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,ap.seen AS lastSeen,ap.dnd,
+      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,COALESCE(ap.seen,0) AS lastSeen,COALESCE(ap.dnd,0) AS dnd,
         (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest,
         (SELECT COUNT(*) FROM messages m WHERE m.sender=i.account AND m.recipient=? AND m.id>COALESCE(r.cursor,0)) AS unread
       FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account
@@ -585,6 +587,7 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(post&&p==='/api/read'){
+      touchPresence.run(me,Date.now());
       const {id}=await json(req);
       if(!Number.isSafeInteger(id)||id<1)fail(400,'Некорректное сообщение');
       const message=group?db.prepare('SELECT 1 FROM messages WHERE id=? AND recipient=?').get(id,peer)
@@ -666,6 +669,7 @@ http.createServer(async(req,res)=>{
       return reply({messages,game,latest,pinned,readByPeer});
     }
     if(post&&p==='/api/send'){
+      touchPresence.run(me,Date.now());
       const {text}=await json(req,86000);
       if(!validEnvelope(text,82000))fail(400,'Обновите клиент. Сообщения отправляются только с шифрованием');
       const ids=group?envelopeKeys(text):null;
@@ -678,6 +682,7 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(post&&p==='/api/upload'){
+      touchPresence.run(me,Date.now());
       const kind=url.searchParams.get('kind');
       if(kind!=='file'&&kind!=='sticker')fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
       const file=await body(req,kind==='sticker'?1024*1024:16*1024*1024);
