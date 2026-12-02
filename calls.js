@@ -28,6 +28,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   if(connection){connection.onconnectionstatechange=null;connection.close();connection=null;}
   if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
   audio.srcObject=null;audio.controls=false;panel.hidden=true;updateButton();
+  window.unicornNativeAudio?.(false);
  }
  async function end(silent=false){
   const id=current?.id, account=owner;
@@ -36,6 +37,10 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    try{await api('calls',{action:'end',id});}
    catch(error){if(!silent&&error.status!==404)status(error.message);}
   }
+ }
+ function captureError(error){
+  status(error.message);
+  if(error.microphone&&window.unicornOpenBrowser)el('callBrowser').hidden=false;
  }
  const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.name);
  async function microphone(stamp){
@@ -62,6 +67,8 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
   }
  }
  async function prepare(stamp){
+  await window.unicornNativeAudio?.(true);
+  if(stamp!==revision)throw new Error('Звонок отменён');
   const input=await microphone(stamp);
   if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error('Звонок отменён');}
   stream=input;
@@ -120,7 +127,7 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
     return;
    }
    current=call;busy=false;show('Звонок с '+label,'Ожидаем ответа…');
-  }catch(error){if(stamp===revision){reset();status(error.message);}}
+  }catch(error){if(stamp===revision){reset();captureError(error);}}
  }
  async function accept(){
   if(!current||busy||current.callee!==owner)return;
@@ -137,8 +144,9 @@ window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
    current=call;busy=false;show('Звонок с '+(incoming.callerNick||incoming.caller),rtc.connectionState==='connected'?'Соединение установлено':'Соединяемся…');
   }catch(error){
    if(stamp!==revision)return;
-   status(error.message);
+   captureError(error);
    if(error.microphone){
+    window.unicornNativeAudio?.(false);
     busy=false;show('Звонок от '+(incoming.callerNick||incoming.caller),'Микрофон недоступен. Попробуйте принять снова.',true);
    }else await end(true);
   }

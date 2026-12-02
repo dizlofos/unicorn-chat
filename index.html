@@ -4,7 +4,7 @@
 <link rel="apple-touch-icon" href="/app-icons/icon-180.png">
 <link rel="stylesheet" href="/chat.css">
 <main class="shell"><header><strong class="brand"><img src="/app-icons/icon-180.png" alt="">Unicorn Chat</strong><div class="brand-actions"><button id="install" class="alt" hidden>Установить</button></div></header>
-<p id="error" class="error" role="status" hidden></p>
+<p id="error" class="error" role="status" hidden></p><button id="callBrowser" type="button" class="alt" hidden>Открыть в Chrome</button>
 <form id="auth" class="auth"><h1>Войти в чат ✦</h1><label>Имя пользователя<input name="name" autocomplete="username" required minlength="3" maxlength="24"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label><label id="loginCode" hidden>Код подтверждения<input name="code" autocomplete="one-time-code" maxlength="20"></label><button class="alt" id="resendLogin" type="button" hidden>Отправить код снова</button><button value="login">Войти</button> <button type="button" class="alt" id="cancelAdd" hidden>Отмена</button> <button class="alt" value="register">Создать аккаунт</button></form>
 <section id="workspace" class="workspace" hidden><aside><div class="bar dialogs-bar"><h2>Диалоги</h2><button class="alt" id="newGroup">Новая группа</button></div><form id="userSearch" class="user-search"><input id="contactSearch" type="search" placeholder="@имя_пользователя" aria-label="Поиск по имени пользователя" required><button class="alt">Найти</button></form>
 <div id="searchResult" class="search-result" role="status" hidden></div>

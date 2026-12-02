@@ -107,7 +107,11 @@ function translatedLine(bubble,text,id){
   if(result===text)line.remove();else line.textContent=result;
  }).catch(()=>{line.textContent='Локальный перевод недоступен';});
 }
-function status(text=''){ $('error').textContent=text; $('error').hidden=!text; }
+function status(text=''){
+ $('error').textContent=text;$('error').hidden=!text;
+ $('callBrowser').hidden=true;
+}
+$('callBrowser').onclick=()=>window.unicornOpenBrowser?.();
 async function api(path, data){
  const opts=data===undefined?{}:data instanceof File?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
  const response=await fetch('/api/'+path,opts);
@@ -654,6 +658,19 @@ if('serviceWorker' in navigator){
 window.addEventListener('message',event=>{
  if(event.data!=='unicorn-notifications'||event.ports.length!==1)return;
  const port=event.ports[0];
+ let sequence=0;
+ const audioRequests=new Map();
+ port.onmessage=event=>{
+  try{audioRequests.get(JSON.parse(event.data).audioReady)?.();}catch{}
+ };
+ window.unicornNativeAudio=enabled=>new Promise(resolve=>{
+  const id=++sequence;
+  const finish=()=>{clearTimeout(timer);audioRequests.delete(id);resolve();};
+  const timer=setTimeout(finish,350);
+  audioRequests.set(id,finish);
+  try{port.postMessage(JSON.stringify({audioMode:enabled,requestId:id}));}catch{finish();}
+ });
+ window.unicornOpenBrowser=()=>port.postMessage(JSON.stringify({openBrowser:true}));
  window.unicornNativeNotify=(title,body)=>port.postMessage(JSON.stringify(
   title?{title:title.slice(0,80),body:body.slice(0,220)}:{permission:true}
  ));
