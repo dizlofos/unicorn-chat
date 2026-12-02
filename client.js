@@ -27,7 +27,7 @@ function presenceText(person){
  return t('Был(а) год назад или раньше');
 }
 const translators=new Map();
-let voice=null,voiceNotes=null;
+let games=null,voice=null,emojiPicker=null,voiceNotes=null,media=null;
 const hasTranslator=()=>typeof window.LanguageDetector!=='undefined'&&typeof window.Translator!=='undefined';
 let detector;
 async function localTranslate(text,target){
@@ -250,7 +250,7 @@ function renderContacts(){
  $('openMedia').hidden=!peer;
  const group=selectedContact();
  $('manageGroupTopics').hidden=!group?.isGroup||!(selfProfile?.isOwner||group.owner===me);
- voice.updateButton();
+ voice?.updateButton();
 }
 
 const messageMenu=$('messageMenu'), selection=new Map();
@@ -662,7 +662,7 @@ function render(data){
  syncSelection();
  log.scrollTop=nearEnd?log.scrollHeight:oldTop;
  updateScroll();
- games.render(data.game);
+ games?.render(data.game);
 }
 async function refresh(){
  if(idle||addingAccount)return;
@@ -711,7 +711,7 @@ function choose(name){
  generation++;peer=name;rendered='';latestShown=0;
  resetMessageActions();
  $('workspace').classList.toggle('selected',!!name);
- clearVoicePlayers();media.close();voiceNotes.close();emojiPicker.close();$('messages').replaceChildren();games.render(null);
+ clearVoicePlayers();media?.close();voiceNotes?.close();emojiPicker?.close();$('messages').replaceChildren();games?.render(null);
  $('compose').hidden=!name;$('start').disabled=!name;
  const saved=drafts.get(name);
  draft.value=saved?.text||'';setReply(saved?.reply||null);
@@ -902,7 +902,7 @@ security.onsubmit=event=>{
 };
 function resetAccount(){
  resetMessageActions();
- voice.reset();for(const id of ['editMessage','stickerDialog','stickDialog','gameMenu','profileDialog'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
+ voice?.reset();for(const id of ['editMessage','stickerDialog','stickDialog','gameMenu','profileDialog'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
  translations.clear();listKey='';$('notice').hidden=true;$('cancelAdd').hidden=true;
  choose('');drafts.clear();readThrough.clear();
 }
@@ -912,7 +912,7 @@ async function loadAccounts(){
   $('accounts').replaceChildren(...accounts.map(person=>{
    const name=person.name;
    const button=document.createElement('button');button.className='alt';button.textContent=accountName(person);button.title='@'+person.username;button.disabled=name===me;
-   button.onclick=()=>settingsAction(async()=>{await voice.end(true);await api('switch',{name});dialog.close();resetAccount();refresh();});
+   button.onclick=()=>settingsAction(async()=>{await voice?.end(true);await api('switch',{name});dialog.close();resetAccount();refresh();});
    return button;
   }));
  });
@@ -1228,7 +1228,7 @@ async function shareGroupHistory(messages,own,account,target,stamp){
   }
  }catch{}finally{sharing=false;}
 }
-const games=createUnicornGames({
+games=createUnicornGames({
  api,route,act,
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer}),
 });
@@ -1237,14 +1237,14 @@ voice=createUnicornCalls({
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes?.inUse()||false}),
  status,
 });
-const emojiPicker=createUnicornEmojiPicker({draft});
+emojiPicker=createUnicornEmojiPicker({draft});
 voiceNotes=createVoiceNotes({
  identity:()=>({account:me,peer}),canRecord:()=>!voice?.inUse(),status,
  send:async(file,target,account,metadata,kind)=>{await sendAttachment(file,kind,target,account,metadata);refresh();},
  onChange:()=>voice?.updateButton(),
 });
-const media=createUnicornMedia({identity:()=>({account:me,peer}),api,route,getDevice,openAttachment,downloadFile,status});
-voiceNotes.update();
+media=createUnicornMedia({identity:()=>({account:me,peer}),api,route,getDevice,openAttachment,downloadFile,status});
+voiceNotes?.update();
 refresh();
 setInterval(refresh,1500);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
