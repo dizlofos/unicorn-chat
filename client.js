@@ -714,24 +714,41 @@ function choose(name){
  $('chatEmpty').hidden=!!name;$('jumpLatest').hidden=true;renderContacts();refresh();
 }
 $('back').onclick=()=>choose('');
-$('contactSearch').oninput=()=>{searchGeneration++;$('searchResult').hidden=true;};
-$('userSearch').onsubmit=async event=>{
- event.preventDefault();
- const stamp=++searchGeneration, username=$('contactSearch').value.trim();
- const output=$('searchResult');output.hidden=false;output.textContent=t('Ищем…');
+let userSearchTimer=null;
+async function searchUsers(term,stamp){
+ const output=$('searchResult');
+ const query=term.trim().replace(/^@/,'');
+ if(query.length<2){output.hidden=true;output.replaceChildren();return;}
+ output.hidden=false;output.textContent=t('Ищем…');
  try{
-  const {person}=await api('search?username='+encodeURIComponent(username));
+  const {people=[],person}=await api('search?username='+encodeURIComponent(query));
   if(stamp!==searchGeneration)return;
-  if(!person){output.textContent=t('Пользователь не найден. Проверьте точное имя.');return;}
-  const label=document.createElement('div');label.textContent=person.nickname+' · @'+person.username;
-  const open=document.createElement('button');open.className='alt';open.textContent=t('Открыть диалог');
-  open.onclick=()=>act(async()=>{
-   const {person:added}=await api('contact',{username:person.username});
-   if(!contacts.some(item=>item.name===added.name))contacts=[...contacts,added];
-   $('contactSearch').value='';output.hidden=true;choose(added.name);
-  });
-  output.replaceChildren(label,open);
+  const results=people.length?people:person?[person]:[];
+  if(!results.length){output.textContent=t('Пользователь не найден. Проверьте точное имя.');return;}
+  output.replaceChildren(...results.map(match=>{
+   const row=document.createElement('div');row.className='search-result-person';
+   const label=document.createElement('span');label.textContent=match.nickname+' · @'+match.username;
+   const open=document.createElement('button');open.type='button';open.className='alt';open.textContent=t('Открыть диалог');
+   open.onclick=()=>act(async()=>{
+    const {person:added}=await api('contact',{username:match.username});
+    if(!contacts.some(item=>item.name===added.name))contacts=[...contacts,added];
+    $('contactSearch').value='';output.hidden=true;choose(added.name);
+   });
+   row.append(label,open);return row;
+  }));
  }catch(err){if(stamp===searchGeneration)output.textContent=err.message;}
+}
+$('contactSearch').oninput=event=>{
+ clearTimeout(userSearchTimer);
+ const stamp=++searchGeneration,term=event.currentTarget.value;
+ $('searchResult').hidden=term.trim().replace(/^@/,'').length<2;
+ if(!$('searchResult').hidden)$('searchResult').textContent=t('Ищем…');
+ userSearchTimer=setTimeout(()=>searchUsers(term,stamp),220);
+};
+$('userSearch').onsubmit=event=>{
+ event.preventDefault();clearTimeout(userSearchTimer);
+ const stamp=++searchGeneration;
+ searchUsers($('contactSearch').value,stamp);
 };
 $('auth').onsubmit=event=>{
  event.preventDefault();

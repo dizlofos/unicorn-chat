@@ -188,3 +188,9 @@ dialog form button { margin-top:5px }
 #editProfile textarea{width:100%;resize:vertical}
 .profile-actions{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.5rem}
 .profile-bio{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.search-result-person { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:5px 0 }
+.search-result-person span { min-width:0; overflow-wrap:anywhere }
+.search-result-person button { flex:0 0 auto; margin:0 }
+#searchResult { max-height:40dvh; overflow:auto }
+#voiceNoteButton { width:36px; height:36px; min-width:36px; padding:0; display:grid; place-items:center; border-radius:50%; font-size:1.05rem }

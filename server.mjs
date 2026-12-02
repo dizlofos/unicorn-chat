@@ -362,12 +362,17 @@ http.createServer(async(req,res)=>{
       return reply({room});
     }
     if(!post&&p==='/api/search'){
-      const term=(url.searchParams.get('username')||'').trim().replace(/^@/,'');
-      if(!validUsername(term))return reply({person:null});
-      const match=db.prepare('SELECT account FROM identities WHERE username=?').get(term);
-      const person=match&&match.account!==me?publicProfile(match.account):null;
-      if(person&&!knows(me,person.name))person.avatar=false;
-      return reply({person});
+      const term=(url.searchParams.get('username')||'').trim().replace(/^@/,'')
+        .replace(/[^-_a-zA-Z0-9а-яА-ЯёЁ]/g,'').slice(0,24);
+      if(term.length<2)return reply({person:null,people:[]});
+      const matches=db.prepare("SELECT account,username FROM identities WHERE account<>? AND username LIKE ? ORDER BY CASE WHEN username=? THEN 0 WHEN username LIKE ? THEN 1 ELSE 2 END,username LIMIT 8")
+        .all(me,'%'+term+'%',term,term+'%');
+      const people=matches.map(match=>{
+        const person=publicProfile(match.account);
+        if(person&&!knows(me,person.name))person.avatar=false;
+        return person;
+      });
+      return reply({person:people.find(person=>person.username===term)||null,people});
     }
     if(post&&p==='/api/presence'){
       const {dnd}=await json(req);

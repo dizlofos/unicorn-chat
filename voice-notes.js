@@ -4,7 +4,7 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
  const el=id=>document.getElementById(id);
  const dialog=el('voiceNote'), audio=el('voiceNotePreview'), video=el('videoNotePreview');
  const supported=()=>typeof MediaRecorder==='function'&&Boolean(navigator.mediaDevices?.getUserMedia);
- let run=0,stream=null,recorder=null,file=null,url=null,ticker=null,started=0,duration=0,busy=false;
+ let run=0,stream=null,recorder=null,file=null,url=null,ticker=null,started=0,duration=0,busy=false,circleMode=false,tapTimer=null;
  const elapsed=()=>Math.floor((Date.now()-started)/1000);
  const clock=seconds=>Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
  function inputReleased(){
@@ -14,7 +14,12 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
   window.unicornNativeAudio?.(false);
  }
  function update(){
-  el('voiceNoteButton').hidden=!supported();el('videoNoteButton').hidden=!supported();
+  const button=el('voiceNoteButton');
+  button.hidden=!supported();
+  button.textContent=circleMode?'◉':'🎙';
+  button.title=circleMode?t('Записать видеокружок'):t('Записать голосовое сообщение');
+  button.setAttribute('aria-label',button.title);
+  button.setAttribute('aria-pressed',String(circleMode));
   onChange();
  }
  function reset(){
@@ -104,14 +109,38 @@ window.createVoiceNotes=({identity,canRecord,send,status,onChange})=>{
    busy=false;update();el('voiceNoteStatus').textContent=circular?t('Не удалось включить камеру или микрофон. Проверьте разрешения.'):error.message;
   }
  }
- el('voiceNoteButton').onclick=()=>start(false);
- el('videoNoteButton').onclick=()=>start(true);
+ const captureButton=el('voiceNoteButton');
+ function toggleMode(){
+  circleMode=!circleMode;update();
+  status(circleMode?t('Режим видеокружка'):t('Режим голосового сообщения'));
+ }
+ captureButton.addEventListener('contextmenu',event=>{
+  event.preventDefault();toggleMode();
+ });
+ captureButton.addEventListener('pointerup',event=>{
+  if(event.pointerType!=='touch'){
+   if(event.pointerType==='mouse'&&event.button===0)start(circleMode);
+   return;
+  }
+  event.preventDefault();
+  if(tapTimer){
+   clearTimeout(tapTimer);tapTimer=null;toggleMode();return;
+  }
+  tapTimer=setTimeout(()=>{tapTimer=null;start(circleMode);},300);
+ });
+ captureButton.addEventListener('pointercancel',()=>{
+  clearTimeout(tapTimer);tapTimer=null;
+ });
+ captureButton.onclick=event=>{
+  if(event.detail===0)start(circleMode);
+ };
+
  el('stopVoiceNote').onclick=()=>{if(recorder?.state==='recording')recorder.stop();};
  el('cancelVoiceNote').onclick=()=>dialog.close();
  dialog.addEventListener('cancel',event=>{if(el('cancelVoiceNote').disabled)event.preventDefault();});
  dialog.onclose=reset;
  window.addEventListener('pagehide',()=>{if(dialog.open)dialog.close();});
- return {update,inUse:()=>busy,close:()=>{if(dialog.open)dialog.close();}};
+ return {update,inUse:()=>busy,close:()=>{clearTimeout(tapTimer);tapTimer=null;if(dialog.open)dialog.close();},mode:()=>circleMode};
 };
 
 window.createUnicornEmojiPicker=({draft})=>{
