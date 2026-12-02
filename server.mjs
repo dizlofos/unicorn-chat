@@ -40,6 +40,9 @@ function envelopeKeys(value){
     return ids;
   }catch{fail(400,'Некорректный набор ключей сообщения');}
 }
+db.exec(`CREATE TABLE IF NOT EXISTS chat_reads(account TEXT, peer TEXT, cursor INTEGER NOT NULL,
+ PRIMARY KEY(account,peer));
+CREATE INDEX IF NOT EXISTS direct_inbox ON messages(recipient,sender,id);`);
 const renamePeriod=30*24*3600000;
 const validUsername=value=>typeof value==='string'&&/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(value);
 const identity=name=>db.prepare('SELECT username,nickname,changed FROM identities WHERE account=?').get(name);
@@ -155,6 +158,7 @@ const publicFiles=new Map([
   ['/sw.js', ['sw.js','text/javascript; charset=utf-8']],
   ['/secure-chat.js', ['secure-chat.js','text/javascript; charset=utf-8']],
   ['/calls.js', ['calls.js','text/javascript; charset=utf-8']],
+  ['/chat.css', ['chat.css','text/css; charset=utf-8']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
 ].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
 function validEnvelope(value,limit){
@@ -363,11 +367,15 @@ http.createServer(async(req,res)=>{
         SELECT sender FROM messages WHERE recipient=?
       )
       SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,
-        (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest
-      FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account WHERE i.account<>?`).all(me,me,me,me,me,me);
+        (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest,
+        (SELECT COUNT(*) FROM messages m WHERE m.sender=i.account AND m.recipient=? AND m.id>COALESCE(r.cursor,0)) AS unread
+      FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account
+      LEFT JOIN chat_reads r ON r.account=? AND r.peer=i.account WHERE i.account<>?`).all(me,me,me,me,me,me,me,me);
       const rooms=db.prepare(`SELECT gm.room AS name,g.title,1 AS isGroup,
-        (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest
-        FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id WHERE gm.name=?`).all(me);
+        (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest,
+        (SELECT COUNT(*) FROM messages m WHERE m.recipient=gm.room AND m.sender<>? AND m.id>COALESCE(r.cursor,0)) AS unread
+        FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id
+        LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
       return reply({me,self:publicProfile(me),people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
     }
@@ -467,6 +475,17 @@ http.createServer(async(req,res)=>{
     const peer=url.searchParams.get('peer');
     pair(me,peer);
     const group=isGroup(peer);
+    if(post&&p==='/api/read'){
+      const {id}=await json(req);
+      if(!Number.isSafeInteger(id)||id<1)fail(400,'Некорректное сообщение');
+      const message=group?db.prepare('SELECT 1 FROM messages WHERE id=? AND recipient=?').get(id,peer)
+        :db.prepare('SELECT 1 FROM messages WHERE id=? AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?))')
+          .get(id,me,peer,peer,me);
+      if(!message)fail(404,'Сообщение не найдено');
+      db.prepare(`INSERT INTO chat_reads VALUES(?,?,?) ON CONFLICT(account,peer)
+        DO UPDATE SET cursor=MAX(chat_reads.cursor,excluded.cursor)`).run(me,peer,id);
+      return reply({});
+    }
     if(!post&&p==='/api/keys'){
       const users=group?db.prepare('SELECT name FROM group_members WHERE room=? ORDER BY name').all(peer).map(row=>row.name):[me,peer];
       const keys=db.prepare('SELECT id,name,public_key FROM device_keys WHERE name IN ('+users.map(()=>'?').join(',')+') ORDER BY id').all(...users);

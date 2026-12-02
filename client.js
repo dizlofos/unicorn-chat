@@ -146,25 +146,69 @@ function contactTitle(){
  if(selected.isGroup)title.textContent=accountName(selected);
  else title.replaceChildren(profileLink(selected,true));
 }
+let filter='all', latestShown=0, readPending=false;
+const readThrough=new Map(), drafts=new Map();
+const logView=()=>$('messages');
+const isAtEnd=()=>{
+ const log=logView();
+ return log.scrollHeight-log.scrollTop-log.clientHeight<54;
+};
+function markRead(){
+ const account=me,target=peer,id=latestShown;
+ if(!account||!target||!id||document.hidden||readPending||!isAtEnd()||id<=(readThrough.get(target)||0))return;
+ readPending=true;
+ api(route('read',target),{id}).then(()=>{
+  if(account!==me)return;
+  readThrough.set(target,id);
+  const contact=contacts.find(item=>item.name===target);
+  if(contact&&(!contact.latest||contact.latest<=id)){contact.unread=0;renderContacts();}
+ }).catch(()=>{}).finally(()=>{readPending=false;});
+}
+function updateScroll(){
+ $('jumpLatest').hidden=!peer||isAtEnd();
+ markRead();
+}
+logView().onscroll=updateScroll;
+$('jumpLatest').onclick=()=>{
+ logView().scrollTop=logView().scrollHeight;updateScroll();
+};
+document.addEventListener('visibilitychange',updateScroll);
+$('chatFilters').onclick=event=>{
+ const choice=event.target.closest('button[data-filter]');
+ if(!choice)return;
+ filter=choice.dataset.filter;
+ for(const button of $('chatFilters').querySelectorAll('button'))
+  button.setAttribute('aria-pressed',String(button===choice));
+ renderContacts();
+};
+const dayFormat=new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',year:'numeric'});
 function renderContacts(){
  const pinned=pins();
- const key=JSON.stringify([contacts,me,peer,ownAvatar,version,selfProfile,[...pinned]]);
+ const key=JSON.stringify([contacts,me,peer,ownAvatar,version,selfProfile,[...pinned],filter]);
  if(key===listKey)return;
  listKey=key;
- $('noContacts').hidden=contacts.length>0;
+ const shown=contacts.filter(person=>filter==='all'||(filter==='unread'?person.unread>0:person.isGroup));
+ $('noContacts').hidden=shown.length>0;
+ $('noContacts').textContent=filter==='unread'?'Новых сообщений нет.':filter==='groups'?'Групп пока нет.':'Найдите собеседника по его имени пользователя.';
  $('selfAvatar').replaceChildren(avatar(myNick(),ownAvatar,me));
  $('profileAvatar').replaceChildren(avatar(myNick(),ownAvatar,me));
  $('removeAvatar').disabled=!ownAvatar;
- $('contacts').replaceChildren(...contacts.slice().sort((a,b)=>Number(pinned.has(b.name))-Number(pinned.has(a.name))).map(person=>{
+ $('contacts').replaceChildren(...shown.sort((a,b)=>Number(pinned.has(b.name))-Number(pinned.has(a.name))).map(person=>{
   const button=document.createElement('button');
   button.className='contact';
   button.setAttribute('aria-pressed',String(peer===person.name));
-  button.append(avatar(accountName(person),person.avatar,person.name),document.createTextNode(accountName(person)));
-  if(pinned.has(person.name)){const mark=document.createElement('span');mark.className='pinned';mark.textContent='★';button.append(mark);}
+  const name=document.createElement('span');name.className='contact-name';name.textContent=accountName(person);
+  const details=document.createElement('span');details.className='contact-details';
+  if(pinned.has(person.name)){const mark=document.createElement('span');mark.className='pinned';mark.textContent='★';mark.setAttribute('aria-label','Закреплён');details.append(mark);}
+  if(person.unread){
+   const count=document.createElement('span');count.className='unread-count';count.textContent=person.unread>99?'99+':person.unread;
+   count.setAttribute('aria-label','Непрочитанных: '+person.unread);details.append(count);
+  }
+  button.append(avatar(accountName(person),person.avatar,person.name),name,details);
   button.onclick=()=>choose(person.name);return button;
  }));
  contactTitle();
- $('start').hidden=!!selectedContact()?.isGroup;
+ $('start').hidden=!peer||!!selectedContact()?.isGroup;
  $('pinDialog').hidden=!peer;
  $('pinDialog').textContent=pinned.has(peer)?'★':'☆';
  $('pinDialog').setAttribute('aria-pressed',String(pinned.has(peer)));
@@ -174,8 +218,15 @@ function render(data){
  const key=JSON.stringify(data);
  if(key===rendered)return;
  rendered=key;
- const log=$('messages'), nearEnd=log.scrollHeight-log.scrollTop-log.clientHeight<60;
- log.replaceChildren(...data.messages.map(message=>{
+ const log=logView(), nearEnd=isAtEnd(), oldTop=log.scrollTop;
+ latestShown=data.messages.at(-1)?.id||0;
+ let lastDay='';
+ log.replaceChildren(...data.messages.flatMap(message=>{
+  const date=dayFormat.format(new Date(message.created));
+  let separator;
+  if(date!==lastDay){
+   separator=document.createElement('div');separator.className='message-day';separator.textContent=date;lastDay=date;
+  }
   const bubble=document.createElement('article');
   bubble.className='bubble'+(message.sender===me?' mine':'');
   const account=me,target=peer, display=message.senderNick||message.sender;
@@ -221,9 +272,10 @@ function render(data){
   const reply=document.createElement('button');reply.type='button';reply.className='reply-button';reply.textContent='Ответить';
   reply.onclick=()=>{setReply({sender:display,preview:preview.slice(0,140)});draft.focus();};
   tools.append(profileLink({name:message.sender,nickname:display}),meta,reply);bubble.append(tools);
-  return bubble;
+  return separator?[separator,bubble]:[bubble];
  }));
- if(nearEnd)log.scrollTop=log.scrollHeight;
+ log.scrollTop=nearEnd?log.scrollHeight:oldTop;
+ updateScroll();
  const g=data.game;
  $('game').hidden=!g;
  $('start').disabled=!!g&&!g.result;
@@ -256,7 +308,7 @@ async function refresh(){
    const own=group?await getDevice().catch(()=>null):null;
    const data=await api(route('chat',target)+(own?'&device='+own.id:''));
    if(stamp===generation){
-    render(data);
+    render(data);markRead();
     if(own)shareGroupHistory(data.messages,own,me,target,stamp);
    }
   }
@@ -269,12 +321,17 @@ async function refresh(){
 }
 async function act(fn){try{status();await fn();await refresh();}catch(err){status(err.message);}}
 function choose(name){
+ if($('notice').dataset.peer===name)$('notice').hidden=true;
  if(peer===name)return;
- generation++;peer=name;rendered='';
+ if(peer&&(draft.value||replyDraft))drafts.set(peer,{text:draft.value,reply:replyDraft});
+ else if(peer)drafts.delete(peer);
+ generation++;peer=name;rendered='';latestShown=0;
  $('workspace').classList.toggle('selected',!!name);
  $('messages').replaceChildren();$('game').hidden=true;
  $('compose').hidden=!name;$('start').disabled=!name;
- draft.value='';setReply(null);renderContacts();refresh();
+ const saved=drafts.get(name);
+ draft.value=saved?.text||'';setReply(saved?.reply||null);
+ $('chatEmpty').hidden=!!name;$('jumpLatest').hidden=true;renderContacts();refresh();
 }
 $('back').onclick=()=>choose('');
 $('contactSearch').oninput=()=>{searchGeneration++;$('searchResult').hidden=true;};
@@ -319,6 +376,11 @@ $('resendLogin').onclick=()=>{
 };
 $('logout').onclick=()=>act(async()=>{await voice.end(true);await api('logout',{});resetAccount();});
 $('start').onclick=()=>act(()=>api(route('game'),{cell:null}));
+draft.addEventListener('keydown',event=>{
+ if(event.key!=='Enter'||event.shiftKey||event.isComposing||!matchMedia('(pointer:fine)').matches)return;
+ event.preventDefault();
+ $('compose').requestSubmit();
+});
 $('compose').onsubmit=event=>{
  event.preventDefault();
  const text=draft.value, target=peer, account=me, reply=replyDraft;
@@ -328,6 +390,7 @@ $('compose').onsubmit=event=>{
   if(me!==account)throw new Error('Аккаунт изменился');
   await api(route('send',target),{text:body});
   if(peer===target&&draft.value===text){draft.value='';if(reply===replyDraft)setReply(null);}
+  else if(drafts.get(target)?.text===text)drafts.delete(target);
  });
 };
 $('file').onchange=event=>{
@@ -400,7 +463,7 @@ security.onsubmit=event=>{
 function resetAccount(){
  voice.reset();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
  translations.clear();listKey='';$('notice').hidden=true;$('cancelAdd').hidden=true;
- choose('');
+ choose('');drafts.clear();readThrough.clear();
 }
 async function loadAccounts(){
  settingsAction(async()=>{
@@ -467,6 +530,7 @@ async function inbox(account,stamp){
  }
  if(stamp!==generation||account!==me)return;
  if(peer!==target||document.hidden){
+  $('notice').dataset.peer=target;
   $('notice').textContent=title+' · '+content;
   $('notice').hidden=false;
   $('notice').onclick=()=>{choose(target);$('notice').hidden=true;};
