@@ -203,3 +203,9 @@ dialog form button { margin-top:5px }
 
 .contact.subchat { margin-left:14px; width:calc(100% - 14px); min-height:52px }
 .contact.subchat .avatar { width:34px; height:34px; flex-basis:34px }
+
+.creator-badge { display:inline-flex; align-items:center; white-space:nowrap; padding:1px 6px; border-radius:99px; color:var(--on-accent); background:var(--accent); font-size:.68rem; font-weight:700; line-height:1.55; vertical-align:middle }
+.profile-link .creator-badge { margin-left:5px }
+.creator-profile-badge { margin:4px 0 10px }
+.creator-owner-badge { padding:7px 10px; border-radius:10px; background:var(--selected); color:var(--text); font-weight:650 }
+.contact-details .creator-badge { margin:0 3px }

@@ -27,7 +27,7 @@
 </div><audio id="callAudio" autoplay></audio></section>
 <button id="notice" class="toast" type="button" hidden></button>
 <dialog id="profileDialog" aria-labelledby="profileName"><span id="publicAvatar"></span><h2 id="profileName"></h2>
-<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
+<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
 <dialog id="topicDialog"><h2>Подчаты · <span id="topicParentTitle"></span></h2>
 <form id="newTopicForm"><label>Название под чата<input name="title" maxlength="60" required></label>
 <p id="topicError" class="settings-status" role="status" hidden></p><button>Добавить подчат</button></form>
@@ -66,7 +66,7 @@
 <small id="bioCount"></small>
 <div class="profile-actions"><button>Сохранить профиль</button><button id="closeEditProfile" type="button" class="alt">Закрыть</button></div>
 </form></dialog>
-<dialog id="settingsDialog" aria-labelledby="settingsTitle"><h2 id="settingsTitle">Настройки</h2><p id="ownerBadge" hidden>Владелец Unicorn Chat</p>
+<dialog id="settingsDialog" aria-labelledby="settingsTitle"><h2 id="settingsTitle">Настройки</h2><p id="ownerBadge" class="creator-owner-badge" hidden>Создатель Unicorn Chat · модерация групповых сообщений и управление под чатами</p>
 <p id="settingsStatus" class="settings-status" role="status" hidden></p>
 <section><h3>Двухфакторная защита</h3><p id="factorState"></p><form id="security">
 <label>Текущий пароль<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>

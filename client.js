@@ -149,6 +149,9 @@ function profileLink(person,photo=false){
  const button=document.createElement('button');button.type='button';button.className='profile-link';
  if(photo)button.append(avatar(accountName(person),person.avatar,person.name));
  button.append(document.createTextNode(accountName(person)));
+ if(person.isOwner){
+  const badge=document.createElement('span');badge.className='creator-badge';badge.textContent=t('Создатель');button.append(badge);
+ }
  button.onclick=()=>openProfile(person.name);
  return button;
 }
@@ -161,6 +164,7 @@ async function openProfile(name){
   $('publicAvatar').replaceChildren(avatar(person.nickname,person.avatar,person.name));
   $('profileName').textContent=person.nickname;
   $('publicUsername').textContent='@'+person.username;
+  $('creatorProfileBadge').hidden=!person.isOwner;
   $('publicPresence').textContent=presenceText(person);
   $('publicBio').textContent=person.bio;
   $('publicBio').hidden=!person.bio;
@@ -234,6 +238,7 @@ function renderContacts(){
   button.setAttribute('aria-pressed',String(peer===person.name));
   const name=document.createElement('span');name.className='contact-name';name.textContent=(person.parent?'↳ ':'')+accountName(person);
   const details=document.createElement('span');details.className='contact-details';
+  if(person.isOwner){const badge=document.createElement('span');badge.className='creator-badge';badge.textContent=t('Создатель');details.append(badge);}
   if(pinned.has(person.name)){const mark=document.createElement('span');mark.className='pinned';mark.textContent='★';mark.setAttribute('aria-label',t('Закреплён'));details.append(mark);}
   if(person.unread){
    const count=document.createElement('span');count.className='unread-count';count.textContent=person.unread>99?'99+':person.unread;
@@ -390,7 +395,7 @@ function showMessageMenu(entry,bubble,point){
   return copyMessageValue(link.href);
  });
  if(canForward(entry))add(t('Переслать'),()=>openForward([entry]));
- if(message.sender===account)add(t('Удалить'),()=>deleteMessages([entry]));
+ if(message.sender===account||selfProfile?.isOwner&&target.startsWith('#'))add(t('Удалить'),()=>deleteMessages([entry]));
  add(selection.has(message.id)?t('Снять выбор'):t('Выбрать'),()=>toggleSelection(entry,bubble));
  messageMenu.replaceChildren(choices,extra,list);
  if(message.sender===account&&!target.startsWith('#')){
@@ -613,7 +618,7 @@ function render(data){
   more.className='message-more';
   more.setAttribute('aria-label',t('Действия с сообщением'));
   more.setAttribute('aria-haspopup','true');
-  tools.append(profileLink({name:message.sender,nickname:display}),meta,more);
+  tools.append(profileLink({name:message.sender,nickname:display,isOwner:message.senderOwner}),meta,more);
   if(selection.has(message.id))selection.set(message.id,entry);
   if(message.reactions?.length){
    const list=document.createElement('div');list.className='message-reactions';

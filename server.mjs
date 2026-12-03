@@ -86,11 +86,16 @@ const currentGame=(me,peer)=>db.prepare(`SELECT * FROM minigames WHERE (a=? AND 
 const renamePeriod=30*24*3600000;
 const validUsername=value=>typeof value==='string'&&/^[-_a-zA-Z0-9а-яА-ЯёЁ]{3,24}$/.test(value);
 const identity=name=>db.prepare('SELECT username,nickname,changed FROM identities WHERE account=?').get(name);
-const isGlobalOwner=name=>!!db.prepare('SELECT 1 FROM global_owners WHERE account=?').get(name);
+const isGlobalOwner=name=>{
+  if(db.prepare('SELECT 1 FROM global_owners WHERE account=?').get(name))return true;
+  const row=identity(name);
+  return ['dizlofos','timofey4ik'].includes(String(row?.username||'').toLowerCase())
+    ||['dizlofos','timofey4ik'].includes(String(name||'').toLowerCase());
+};
 const isGroupOwner=(name,room)=>isGlobalOwner(name)||!!db.prepare('SELECT 1 FROM groups_chat WHERE id=? AND owner=?')
   .get(Number(room.slice(1)),name);
 function publicProfile(name){
-  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,COALESCE(b.bio,'') AS bio
+  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(b.bio,'') AS bio
     FROM identities i LEFT JOIN profiles p ON p.name=i.account LEFT JOIN profile_bios b ON b.account=i.account WHERE i.account=?`).get(name);
 }
 function knows(me,target){
@@ -440,7 +445,7 @@ http.createServer(async(req,res)=>{
         SELECT recipient FROM messages WHERE sender=? UNION
         SELECT sender FROM messages WHERE recipient=?
       )
-      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,COALESCE(ap.seen,0) AS lastSeen,COALESCE(ap.dnd,0) AS dnd,
+      SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(ap.seen,0) AS lastSeen,COALESCE(ap.dnd,0) AS dnd,
         (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest,
         (SELECT COUNT(*) FROM messages m WHERE m.sender=i.account AND m.recipient=? AND m.id>COALESCE(r.cursor,0)) AS unread
       FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account
@@ -702,7 +707,7 @@ http.createServer(async(req,res)=>{
     }
     if(!post&&(p==='/api/chat'||p==='/api/media')){
       const media=p==='/api/media';
-      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
+      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=messages.sender) AS senderOwner,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
       const order=' ORDER BY id DESC LIMIT 100';
       const before=Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER;
       const selection=" AND id<? AND (filename IS NOT NULL OR EXISTS(SELECT 1 FROM encrypted_attachments e WHERE e.message=messages.id AND e.kind<>'sticker')) ORDER BY id DESC LIMIT 25";
