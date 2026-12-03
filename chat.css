@@ -270,3 +270,31 @@ dialog.gallery-dialog[open] { display:flex }
   #stickerDialog button { min-height:44px }
   #stickerDialog .emoji-grid { grid-template-columns:repeat(auto-fit,minmax(44px,1fr)); margin-top:10px }
 }
+
+.video-call { width:min(940px,94vw); max-height:94dvh; padding:16px; overflow:auto }
+.video-call-header,.video-call-footer,.video-call-controls { display:flex; align-items:center; gap:8px }
+.video-call-header { justify-content:space-between; margin-bottom:10px }
+.video-call-header h2 { margin:0; overflow-wrap:anywhere }
+.video-call-header button { min-width:44px }
+#videoCallStatus { color:var(--muted); margin:0 0 10px }
+#videoCallStatus:empty,.video-call-grid:empty { display:none }
+.video-call-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:8px }
+.video-call-grid > audio[controls] { width:100%; grid-column:1/-1 }
+.video-call-tile { position:relative; display:grid; place-items:center; aspect-ratio:16/9; min-width:0; margin:0; overflow:hidden; border-radius:12px; background:var(--panel-soft); border:1px solid var(--border) }
+.video-call-tile.screen-tile { grid-column:1/-1; order:-1; max-height:52dvh; width:100%; background:#100e16 }
+.video-call-tile video { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#100e16 }
+.video-call-avatar { display:grid; place-items:center; width:62px; height:62px; border-radius:50%; font-size:1.55rem; font-weight:700; background:var(--selected); color:var(--text) }
+.video-call-tile figcaption { position:absolute; inset:auto auto 8px 8px; max-width:calc(100% - 16px); padding:3px 8px; border-radius:7px; color:#fff; background:#100e16c9; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.8rem }
+.video-call-footer { justify-content:center; flex-wrap:wrap; margin-top:12px; position:sticky; bottom:-16px; padding:8px 0; background:var(--panel) }
+.video-call-controls { justify-content:center; flex-wrap:wrap }
+.video-call-footer button { min-height:44px }
+.video-call-controls button[aria-pressed=true], #callButton[data-active=true] { color:var(--on-accent); background:var(--accent) }
+button.video-call-leave { color:#fff; background:#ad314b }
+button.video-call-leave:hover:not(:disabled) { background:#91263d }
+@media (max-width:680px) {
+ .video-call { position:fixed; inset:auto 0 0; width:100%; max-width:none; max-height:92dvh; margin:0; border-radius:18px 18px 0 0; padding:12px 12px max(12px,env(safe-area-inset-bottom)) }
+ .video-call-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .video-call-grid > .video-call-tile:only-of-type { grid-column:1/-1 }
+ .video-call-footer { bottom:-12px }
+ .video-call-controls button { padding-inline:8px }
+}

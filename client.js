@@ -1379,7 +1379,7 @@ games=createUnicornGames({
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer}),
 });
 voice=createUnicornCalls({
- api, encryptFor, getDevice,
+ api, getDevice, keysFor:target=>api(route('keys',target)),
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes?.inUse()||false}),
  status,
 });

@@ -119,6 +119,41 @@ const cookie=(key,value,age=604800)=>key+'='+value+'; Path=/; HttpOnly; SameSite
 const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|;\\s*)'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
 const deviceAccounts=device=>db.prepare(`SELECT DISTINCT s.name FROM device_sessions d JOIN sessions s ON s.token=d.token
  WHERE d.device=? AND s.expires>? ORDER BY s.name`).all(device,Date.now()).map(row=>row.name);
+const videoCalls=new Map();
+const videoCallLimit=6, videoCallIdle=90000;
+function videoAllowed(call,account){
+  return call.group?!!member(call.chat,account):call.people.includes(account);
+}
+function removeVideoParticipant(call,account){
+  const leaving=call.joined.get(account);
+  if(!leaving)return;
+  call.joined.delete(account);
+  for(const entry of call.joined.values())entry.signals=entry.signals.filter(signal=>signal.from!==leaving.id);
+  if(!call.group||!call.joined.size)videoCalls.delete(call.id);
+}
+function sweepVideoCalls(now){
+  for(const call of videoCalls.values()){
+    if(!call.group&&call.joined.size===1&&now-call.created>60000){
+      videoCalls.delete(call.id);
+      continue;
+    }
+    for(const entry of call.joined.values()){
+      if(now-entry.seen>videoCallIdle||!videoAllowed(call,entry.account))removeVideoParticipant(call,entry.account);
+    }
+  }
+}
+function videoCallView(call,account,joined=false){
+  if(!call)return null;
+  const self=call.joined.get(account);
+  return {
+    id:call.id, group:call.group, chat:call.group?call.chat:call.people.find(name=>name!==account),
+    title:call.group?call.title:identity(call.people.find(name=>name!==account))?.nickname,
+    self:self?.id||null, participants:[...call.joined.values()].map(({id,account,key,camera,screen,mic})=>({
+      id,account,key,camera,screen,mic,label:identity(account)?.nickname||account,
+    })),
+    signals:joined?self?.signals||[]:[],
+  };
+}
 const calls=new Map();
 const callFor=(name,id)=>[...calls.values()].find(call=>(!id||call.id===id)
   &&(call.caller===name||call.callee===name)&&(id||call.phase!=='ended'));
@@ -389,6 +424,79 @@ http.createServer(async(req,res)=>{
       res.setHeader('Set-Cookie',[cookie('session',next?.token||'',next?sessionCookieAge:0),cookie('device',device||'',next?deviceCookieAge:0)]);return reply({clearDevice:!next});
     }
     if(!post&&p==='/api/call-config')return reply({iceServers:iceServers(me)});
+    if(p==='/api/video-calls'&&(req.method==='GET'||post)){
+      if(!post){
+        const id=url.searchParams.get('id'), joinId=url.searchParams.get('join');
+        const chat=url.searchParams.get('chat');
+        sweepVideoCalls(Date.now());
+        if(id){
+          const call=videoCalls.get(id);
+          if(!call||!videoAllowed(call,me))return reply({call:null});
+          const self=call.joined.get(me);
+          if(!self||self.id!==joinId)return reply({call:null});
+          const ack=Number(url.searchParams.get('ack'));
+          if(Number.isSafeInteger(ack)&&ack>0)self.signals=self.signals.filter(signal=>signal.seq>ack);
+          self.seen=Date.now();
+          return reply({call:videoCallView(call,me,true)});
+        }
+        const available=[...videoCalls.values()].filter(call=>videoAllowed(call,me));
+        const active=available.find(call=>!call.group&&!call.joined.has(me));
+        const selected=available.find(call=>call.group?call.chat===chat:call.people.includes(chat));
+        return reply({incoming:videoCallView(active,me),available:videoCallView(selected,me)});
+      }
+      const {action,id,chat,key,joinId,to,signal,camera,screen,mic}=await json(req,35000);
+      const now=Date.now();
+      sweepVideoCalls(now);
+      let call=videoCalls.get(id);
+      if(action==='join'){
+        if(!keyId(key)||!db.prepare('SELECT 1 FROM device_keys WHERE id=? AND name=?').get(key,me))
+          fail(400,'Ключ этого устройства ещё не зарегистрирован');
+        if(id&&(!call||!videoAllowed(call,me)))fail(404,'Звонок завершён');
+        if(!call){
+          pair(me,chat);
+          const group=isGroup(chat);
+          call=[...videoCalls.values()].find(entry=>group?entry.group&&entry.chat===chat:
+            !entry.group&&entry.people.includes(me)&&entry.people.includes(chat));
+          if(!call){
+            if(videoCalls.size>=64)fail(429,'Слишком много звонков. Попробуйте позже.');
+            if(!group&&[...videoCalls.values()].some(entry=>entry.joined.has(chat)||!entry.group&&entry.people.includes(chat)))
+              fail(409,'Один из участников уже занят звонком');
+            call={id:randomBytes(16).toString('hex'),group,chat,people:group?[]:[me,chat],
+              title:group?db.prepare('SELECT title FROM groups_chat WHERE id=?').get(Number(chat.slice(1)))?.title:null,
+              joined:new Map(),created:now,sequence:0};
+          }
+        }
+        if(call.joined.has(me)||[...videoCalls.values()].some(entry=>entry.joined.has(me)))
+          fail(409,'Звонок уже открыт на другом устройстве');
+        if(call.joined.size>=videoCallLimit)fail(409,'В звонке уже шесть участников');
+        call.joined.set(me,{account:me,key,id:randomBytes(16).toString('hex'),seen:now,mic:true,camera:false,screen:false,signals:[]});
+        videoCalls.set(call.id,call);
+        return reply({call:videoCallView(call,me)});
+      }
+      if(!call||!videoAllowed(call,me))fail(404,'Звонок завершён');
+      const self=call.joined.get(me);
+      if(action==='decline'&&!call.group&&!self){
+        videoCalls.delete(call.id);
+        return reply({});
+      }
+      if(!self||self.id!==joinId)fail(404,'Звонок завершён');
+      self.seen=now;
+      if(action==='leave'){removeVideoParticipant(call,me);return reply({});}
+      if(action==='media'){
+        if([camera,screen,mic].some(value=>typeof value!=='boolean'))fail(400,'Некорректное состояние звонка');
+        Object.assign(self,{camera,screen,mic});
+        return reply({});
+      }
+      if(action==='signal'){
+        const target=[...call.joined.values()].find(entry=>entry.id===to&&entry!==self&&videoAllowed(call,entry.account));
+        if(!target)fail(404,'Участник вышел из звонка');
+        if(!validEnvelope(signal,32000))fail(400,'Некорректный сигнал звонка');
+        if(target.signals.length>=16)fail(429,'Подождите подключения участника');
+        target.signals.push({seq:++call.sequence,from:self.id,signal});
+        return reply({});
+      }
+      fail(400,'Неизвестное действие звонка');
+    }
     if(p==='/api/calls'){
       const now=Date.now();
       sweepCalls(now);

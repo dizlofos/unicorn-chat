@@ -24,181 +24,332 @@ const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.na
    throw Object.assign(new Error(message),{microphone:true});
   }
  };
-window.createUnicornCalls=({api,identity,encryptFor,getDevice,status})=>{
+window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
  const el=id=>document.getElementById(id);
- const audio=el('callAudio'), panel=el('callPanel');
- const supported=()=>typeof RTCPeerConnection==='function'&&Boolean(navigator.mediaDevices?.getUserMedia);
- let current=null, connection=null, stream=null, busy=false, polling=false, revision=0, owner='';
+ const dialog=el('videoCallDialog'), grid=el('videoCallGrid'), button=el('callButton');
+ const mediaDevices=navigator.mediaDevices;
+ const supported=()=>typeof RTCPeerConnection==='function'&&Boolean(mediaDevices?.getUserMedia);
+ const links=new Map(), tiles=new Map();
+ const kinds=['audio','video','video'];
+ const names=['mic','camera','screen'];
+ let state=null, incoming=null, available=null, pending=false, polling=false, revision=0, ack=0;
+ let input=null, camera=null, screen=null, iceConfig=null;
+ const acquiring=new Set();
 
- function updateButton(){
-  const {peer,group,recording}=identity();
-  el('callButton').hidden=!peer||group||!supported();
-  el('callButton').disabled=busy||!!current||recording;
+ function message(text=''){el('videoCallStatus').textContent=text;}
+ function open(){
+  if(!dialog.open)dialog.showModal();
  }
- function show(title,message,incoming=false){
-  el('callTitle').textContent=title;
-  el('callStatus').textContent=message;
-  el('acceptCall').hidden=!incoming;
-  el('acceptCall').disabled=busy;
-  el('muteCall').hidden=!stream||incoming;
-  el('muteCall').textContent=stream?.getAudioTracks()[0]?.enabled===false?t('Включить микрофон'):t('Выключить микрофон');
-  el('endCall').textContent=incoming?t('Отклонить'):t('Завершить');
-  panel.hidden=false;
+ function trackFor(index){
+  return [input?.getAudioTracks()[0],camera?.getVideoTracks()[0],screen?.getVideoTracks()[0]][index]||null;
+ }
+ function updateButton(){
+  const {peer,recording}=identity();
+  const active=available?.chat===peer;
+  button.hidden=!supported()||(!peer&&!state);
+  button.disabled=recording||pending;
+  button.dataset.active=String(active||Boolean(state));
+  button.title=t(active?'Присоединиться к звонку':'Позвонить');
+  button.setAttribute('aria-label',button.title);
+ }
+ function controls(){
+  el('videoJoin').hidden=!!state||!incoming;
+  el('videoJoin').disabled=pending;
+  el('videoCallControls').hidden=!state;
+  el('videoLeave').textContent=t(state?'Выйти из звонка':incoming?'Отклонить':'Закрыть');
+  el('videoCamera').disabled=acquiring.has(1);
+  el('videoScreen').disabled=!mediaDevices?.getDisplayMedia||acquiring.has(2);
+  el('videoScreen').title=t(mediaDevices?.getDisplayMedia?'Показ экрана':'Показ экрана недоступен в этом браузере');
+  for(const [id,on] of [['videoMic',trackFor(0)?.enabled],['videoCamera',camera],['videoScreen',screen]])
+   el(id).setAttribute('aria-pressed',String(Boolean(on)));
   updateButton();
  }
+
+ function makeTile(){
+  const tile=document.createElement('figure');tile.className='video-call-tile';
+  const fallback=document.createElement('span');fallback.className='video-call-avatar';fallback.setAttribute('aria-hidden','true');
+  const label=document.createElement('figcaption');
+  const video=document.createElement('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.hidden=true;
+  tile.append(fallback,video,label);grid.append(tile);
+  return {tile,fallback,label,video};
+ }
+ function renderTile(key,label,track,screenTile=false){
+  let entry=tiles.get(key);
+  if(!entry){entry=makeTile();tiles.set(key,entry);}
+  entry.label.textContent=label;
+  entry.fallback.textContent=Array.from(label)[0]?.toUpperCase()||'✦';
+  if(entry.track!==track){
+   entry.track=track;
+   entry.video.srcObject=track?new MediaStream([track]):null;
+   if(track)entry.video.play().catch(()=>{});
+  }
+  entry.video.hidden=!track;
+  entry.fallback.hidden=!!track;
+  entry.tile.classList.toggle('screen-tile',screenTile);
+ }
+ function render(){
+  const keep=new Set();
+  for(const person of state?.participants||[]){
+   const local=person.id===state.self, link=links.get(person.id);
+   const label=person.label+(local?' · '+t('Вы'):'')+((local?trackFor(0)?.enabled:person.mic)?'':' · '+t('Микрофон выключен'));
+   renderTile(person.id,label,local?trackFor(1):person.camera?link?.tracks[1]:null);
+   keep.add(person.id);
+   const shared=local?trackFor(2):person.screen&&link?.tracks[2];
+   if(shared){
+    const key=person.id+'-screen';keep.add(key);
+    renderTile(key,person.label+' · '+t('Показ экрана'),shared,true);
+   }
+  }
+  for(const [key,entry] of tiles)if(!keep.has(key)){entry.video.srcObject=null;entry.tile.remove();tiles.delete(key);}
+  controls();
+ }
+ function stop(stream){stream?.getTracks().forEach(track=>track.stop());}
+ function drop(id){
+  const link=links.get(id);
+  if(!link)return;
+  links.delete(id);link.rtc.close();link.audio.srcObject=null;link.audio.remove();
+ }
  function reset(){
-  revision++;
-  current=null;busy=false;owner='';
-  if(connection){connection.onconnectionstatechange=null;connection.close();connection=null;}
-  if(stream){for(const track of stream.getTracks())track.stop();stream=null;}
-  audio.srcObject=null;audio.controls=false;panel.hidden=true;updateButton();
+  revision++;pending=false;ack=0;state=null;incoming=null;iceConfig=null;
+  for(const id of links.keys())drop(id);
+  stop(input);stop(camera);stop(screen);input=camera=screen=null;acquiring.clear();
+  dialog.close();render();message();
   window.unicornNativeAudio?.(false);
  }
+ function request(action,data={},call=state){
+  return api('video-calls',{action,id:call.id,joinId:call.self,...data});
+ }
  async function end(silent=false){
-  const id=current?.id, account=owner;
+  const old=state, invitation=incoming;
   reset();
-  if(id&&account===identity().account){
-   try{await api('calls',{action:'end',id});}
-   catch(error){if(!silent&&error.status!==404)status(error.message);}
-  }
- }
- function captureError(error){
-  status(error.message);
-  if(error.microphone&&window.unicornOpenBrowser)el('callBrowser').hidden=false;
- }
- async function prepare(stamp){
-  await window.unicornNativeAudio?.(true);
-  if(stamp!==revision)throw new Error(t('Звонок отменён'));
-  const input=await captureUnicornMicrophone(()=>stamp===revision);
-  if(stamp!==revision){for(const track of input.getTracks())track.stop();throw new Error(t('Звонок отменён'));}
-  stream=input;
-  const config=await api('call-config');
-  if(stamp!==revision)throw new Error(t('Звонок отменён'));
-  const rtc=new RTCPeerConnection(config);
-  connection=rtc;
-  for(const track of stream.getTracks())rtc.addTrack(track,stream);
-  rtc.ontrack=event=>{
-   audio.srcObject=event.streams[0]||new MediaStream([event.track]);
-   audio.play().catch(()=>{audio.controls=true;});
-  };
-  rtc.onconnectionstatechange=()=>{
-   if(stamp!==revision)return;
-   if(rtc.connectionState==='connected')show(t('Звонок с ')+other(), t('Соединение установлено'));
-   if(rtc.connectionState==='failed'){
-    status(t('Не удалось установить звук. Для этой сети может понадобиться TURN.'));
-    end(true);
-   }
-  };
-  return rtc;
- }
- function other(){
-  return current?.caller===owner?(current.calleeNick||current.callee):(current?.callerNick||current?.caller||'');
- }
- async function gather(rtc,description){
-  await rtc.setLocalDescription(description);
-  if(rtc.iceGatheringState!=='complete'){
-   await new Promise(resolve=>{
-    const finish=()=>{clearTimeout(timer);rtc.removeEventListener('icegatheringstatechange',changed);resolve();};
-    const changed=()=>{if(rtc.iceGatheringState==='complete')finish();};
-    const timer=setTimeout(finish,6000);
-    rtc.addEventListener('icegatheringstatechange',changed);
-   });
-  }
-  return JSON.stringify(rtc.localDescription);
- }
- async function unpack(signal,account,peer,sender){
-  return JSON.parse(await secureChat.decrypt(signal,account,peer,sender,await getDevice()));
- }
- async function start(){
-  if(!supported()||busy||current||identity().recording)return;
-  const {account,peer,label,group}=identity();
-  if(!account||!peer||group)return;
-  busy=true;owner=account;
-  const stamp=++revision;
-  show(t('Звонок с ')+label,t('Подключаем микрофон…'));
   try{
-   const rtc=await prepare(stamp);
-   const payload=await gather(rtc,await rtc.createOffer());
-   const signal=await encryptFor(payload,account,peer);
+   if(old)await request('leave',{},old);
+   else if(invitation)await request('decline',{},invitation);
+  }catch(error){if(!silent&&error.status!==404)status(error.message);}
+ }
+ async function enter(invitation){
+  const {account,peer,label,recording}=identity();
+  const chat=invitation?.chat||peer;
+  if(!account||!chat||pending||state||recording)return;
+  pending=true;const stamp=++revision;
+  el('videoCallTitle').textContent=invitation?.title||label||t('Звонок');
+  open();message(t('Подключаем микрофон…'));controls();
+  let captured;
+  try{
+   await window.unicornNativeAudio?.(true);
    if(stamp!==revision)return;
-   const {call}=await api('calls',{action:'start',peer,signal});
-   if(stamp!==revision){
-    if(identity().account===account)await api('calls',{action:'end',id:call.id}).catch(()=>{});
+   captured=await captureUnicornMicrophone(()=>stamp===revision);
+   if(stamp!==revision){stop(captured);return;}
+   const own=await getDevice();
+   const config=await api('call-config');
+   if(stamp!==revision){stop(captured);return;}
+   const {call}=await api('video-calls',{action:'join',id:invitation?.id,chat,key:own.id});
+   if(stamp!==revision||identity().account!==account){
+    stop(captured);
+    if(identity().account===account)await request('leave',{},call).catch(()=>{});
     return;
    }
-   current=call;busy=false;show(t('Звонок с ')+label,t('Ожидаем ответа…'));
-  }catch(error){if(stamp===revision){reset();captureError(error);}}
- }
- async function accept(){
-  if(!current||busy||current.callee!==owner)return;
-  if(identity().recording){status(t('Завершите запись голосового сообщения.'));return;}
-  const incoming=current, account=owner, stamp=revision;
-  busy=true;show(t('Звонок от ')+(incoming.callerNick||incoming.caller),t('Подключаем микрофон…'));
-  try{
-   const rtc=await prepare(stamp);
-   await rtc.setRemoteDescription(await unpack(incoming.offer,account,incoming.caller,incoming.caller));
-   const payload=await gather(rtc,await rtc.createAnswer());
-   const signal=await encryptFor(payload,account,incoming.caller);
-   if(stamp!==revision)return;
-   const {call}=await api('calls',{action:'accept',id:incoming.id,signal});
-   if(stamp!==revision)return;
-   current=call;busy=false;show(t('Звонок с ')+(incoming.callerNick||incoming.caller),rtc.connectionState==='connected'?t('Соединение установлено'):t('Соединяемся…'));
+   input=captured;iceConfig=config;state=call;state.account=account;incoming=null;pending=false;
+   el('videoCallTitle').textContent=call.title||t('Звонок');
+   message();syncPeers();poll();
   }catch(error){
-   if(stamp!==revision)return;
-   captureError(error);
-   if(error.microphone){
+   stop(captured);
+   if(stamp===revision){
     window.unicornNativeAudio?.(false);
-    busy=false;show(t('Звонок от ')+(incoming.callerNick||incoming.caller),t('Микрофон недоступен. Попробуйте принять снова.'),true);
-   }else await end(true);
+    pending=false;message(error.message);controls();
+    if(error.microphone&&window.unicornOpenBrowser)el('callBrowser').hidden=false;
+   }
   }
  }
+ function live(link){return state?.id===link.call.id&&links.get(link.person.id)===link;}
+ async function queue(link,fn){
+  link.work=link.work.then(async()=>{
+   if(live(link))await fn();
+  }).catch(error=>{
+   if(live(link)&&error.status!==404)message(error.message);
+  });
+  return link.work;
+ }
+ function addLink(person){
+  const rtc=new RTCPeerConnection(iceConfig);
+  const audio=document.createElement('audio');audio.autoplay=true;grid.append(audio);
+  const link={rtc,audio,person,call:state,tracks:[],work:Promise.resolve(),candidates:[],sendWork:Promise.resolve()};
+  links.set(person.id,link);
+  rtc.ontrack=event=>{
+   if(!live(link))return;
+   const slot=rtc.getTransceivers().indexOf(event.transceiver);
+   link.tracks[slot]=event.track;
+   if(slot===0){
+    audio.srcObject=new MediaStream([event.track]);
+    audio.play().catch(()=>{if(live(link))audio.controls=true;});
+   }else render();
+  };
+  rtc.onicecandidate=event=>{
+   if(!event.candidate||!live(link))return;
+   link.candidates.push(event.candidate.toJSON());
+   if(link.sentDescription)flushCandidates(link);
+  };
+  rtc.onconnectionstatechange=()=>{
+   if(live(link)&&rtc.connectionState==='failed')
+    message(person.label+' · '+t('Не удалось установить соединение. Для этой сети может понадобиться TURN.'));
+  };
+  if(state.self<person.id)queue(link,async()=>{
+   kinds.forEach(kind=>rtc.addTransceiver(kind,{direction:'sendrecv'}));
+   await replaceTracks(link);
+   await rtc.setLocalDescription(await rtc.createOffer());
+   await publishDescription(link);
+  });
+  return link;
+ }
+ async function replaceTracks(link){
+  await Promise.all(link.rtc.getTransceivers().map((entry,index)=>entry.sender.replaceTrack(trackFor(index))));
+ }
+ async function sendSignal(link,data){
+  if(!live(link))return;
+  const call=link.call;
+  const own=await getDevice();
+  if(!link.key){
+   const {keys}=await keysFor(call.chat);
+   link.key=keys.find(key=>key.id===link.person.key&&key.name===link.person.account);
+   if(!link.key)throw new Error(t('Ключ участника звонка недоступен'));
+  }
+  const signal=await secureChat.encrypt(JSON.stringify({id:call.id,from:call.self,to:link.person.id,...data}),
+   call.account,call.chat,own,{users:[call.account,link.person.account],keys:[{id:own.id,publicKey:own.publicKey,name:call.account},link.key]});
+  if(live(link))await request('signal',{to:link.person.id,signal},call);
+ }
+ function flushCandidates(link){
+  if(link.flushTimer||!link.candidates.length)return;
+  link.flushTimer=setTimeout(()=>{
+   link.flushTimer=null;
+   const candidates=link.candidates.splice(0,12);
+   link.sendWork=link.sendWork.then(()=>sendSignal(link,{candidates})).catch(error=>{
+    if(live(link)&&error.status!==404)message(error.message);
+   });
+   flushCandidates(link);
+  },200);
+ }
+ async function publishDescription(link){
+  await sendSignal(link,{description:link.rtc.localDescription.toJSON()});
+  link.sentDescription=true;flushCandidates(link);
+ }
+ function receive(entry){
+  const link=links.get(entry.from);
+  if(!link)return;
+  queue(link,async()=>{
+   const call=link.call, rtc=link.rtc;
+   const own=await getDevice();
+   const data=JSON.parse(await secureChat.decrypt(entry.signal,call.account,call.chat,link.person.account,own));
+   if(!live(link)||data.id!==call.id||data.to!==call.self||data.from!==link.person.id)return;
+   const first=call.self<link.person.id;
+   if(data.description?.type===(first?'answer':'offer')){
+    if((first&&rtc.signalingState!=='have-local-offer')||(!first&&rtc.remoteDescription))return;
+    await rtc.setRemoteDescription(data.description);
+    if(!first){
+     rtc.getTransceivers().forEach(entry=>{entry.direction='sendrecv';});
+     await replaceTracks(link);
+     await rtc.setLocalDescription(await rtc.createAnswer());
+     await publishDescription(link);
+    }
+   }else if(Array.isArray(data.candidates)&&rtc.remoteDescription){
+    for(const item of data.candidates.slice(0,12))await rtc.addIceCandidate(item);
+   }
+  });
+ }
+ function syncPeers(){
+  const peers=state.participants.filter(person=>person.id!==state.self);
+  for(const id of links.keys())if(!peers.some(person=>person.id===id))drop(id);
+  for(const person of peers)if(!links.has(person.id))addLink(person);
+  for(const entry of state.signals){
+   if(entry.seq<=ack)continue;
+   receive(entry);ack=entry.seq;
+  }
+  render();
+ }
  async function poll(){
-  const account=identity().account;
-  if(!supported()||!account||busy||polling)return;
+  const {account,peer}=identity();
+  if(!supported()||!account||pending||polling)return;
   const stamp=revision;
   polling=true;
   try{
-   const path=current?'calls?id='+current.id:'calls';
-   const result=await api(path).catch(()=>null);
-   if(!result)return;
-   const {call}=result;
-   if(stamp!==revision||identity().account!==account)return;
-   if(!call||call.phase==='ended'){
-    if(current){reset();status(t('Звонок завершён'));}
-    return;
+   const call=state;
+   const query=call?'id='+call.id+'&join='+call.self+'&ack='+ack:'chat='+encodeURIComponent(peer);
+   const result=await api('video-calls?'+query);
+   if(stamp!==revision||account!==identity().account)return;
+   if(call){
+    if(!result.call){reset();status(t('Звонок завершён'));return;}
+    state={...result.call,account};syncPeers();
+   }else{
+    available=result.available;
+    if(result.incoming&&!incoming&&!identity().recording){
+     incoming=result.incoming;
+     el('videoCallTitle').textContent=incoming.title||t('Звонок');
+     message(t('Входящий звонок'));open();
+    }else if(!result.incoming&&incoming){incoming=null;dialog.close();message();}
+    controls();
    }
-   if(!current){
-    if(call.callee!==account||call.phase!=='ringing')return;
-    current=call;owner=account;
-    show(t('Звонок от ')+(call.callerNick||call.caller),t('Входящий аудиозвонок'),true);return;
-   }
-   if(call.phase==='active'&&current.phase==='ringing'&&call.caller===account&&connection){
-    const rtc=connection;
-    const answer=await unpack(call.answer,account,call.callee,call.callee);
-    if(stamp!==revision)return;
-    await rtc.setRemoteDescription(answer);
-    if(stamp!==revision)return;
-    current=call;show(t('Звонок с ')+(call.calleeNick||call.callee),rtc.connectionState==='connected'?t('Соединение установлено'):t('Соединяемся…'));
-   }
-  }catch(error){
-   if(stamp===revision&&current&&error.status!==401&&connection?.signalingState==='have-local-offer'){
-    status(error.message);await end(true);
-   }
-  }finally{polling=false;}
+  }catch(error){if(state&&stamp===revision)message(error.message);}
+  finally{polling=false;}
  }
- el('callButton').onclick=start;
- el('acceptCall').onclick=accept;
- el('endCall').onclick=()=>end();
- el('muteCall').onclick=()=>{
-  const track=stream?.getAudioTracks()[0];
-  if(track){track.enabled=!track.enabled;el('muteCall').textContent=track.enabled?t('Выключить микрофон'):t('Включить микрофон');}
- };
- window.addEventListener('pagehide',()=>{
-  if(current?.id&&owner===identity().account){
-   fetch('/api/calls',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'end',id:current.id}),keepalive:true}).catch(()=>{});
+
+ let mediaUpdate=Promise.resolve();
+ function syncMedia(){
+  const call=state;
+  if(!call)return;
+  const values=Object.fromEntries(names.map((name,index)=>[name,Boolean(trackFor(index)?.enabled)]));
+  mediaUpdate=mediaUpdate.catch(()=>{}).then(async()=>{
+   if(state?.self!==call.self)return;
+   await request('media',values,call);
+  }).catch(error=>{if(state?.self===call.self)message(error.message);});
+  for(const link of links.values())queue(link,()=>replaceTracks(link));
+  render();
+ }
+ async function toggleVideo(index){
+  if(!state||acquiring.has(index))return;
+  const existing=index===1?camera:screen;
+  if(existing){
+   if(index===1)camera=null;else screen=null;
+   stop(existing);syncMedia();return;
   }
+  if(index===2&&!mediaDevices.getDisplayMedia)return;
+  const stamp=revision;
+  acquiring.add(index);controls();
+  try{
+   const captured=await (index===1?mediaDevices.getUserMedia({video:true,audio:false}):mediaDevices.getDisplayMedia({video:true,audio:false}));
+   if(stamp!==revision){stop(captured);return;}
+   const track=captured.getVideoTracks()[0];
+   if(!track){stop(captured);throw new Error(t('Видео недоступно'));}
+   if(index===1)camera=captured;else screen=captured;
+   track.addEventListener('ended',()=>{
+    if((index===1?camera:screen)!==captured)return;
+    if(index===1)camera=null;else screen=null;
+    stop(captured);syncMedia();
+   },{once:true});
+   syncMedia();
+  }catch(error){
+   if(stamp===revision&&error.name!=='AbortError')message(t(index===1?'Не удалось включить камеру':'Не удалось начать показ экрана'));
+  }finally{if(stamp===revision){acquiring.delete(index);controls();}}
+ }
+ button.onclick=()=>{
+  if(state||incoming){open();return;}
+  enter(available?.chat===identity().peer?available:null);
+ };
+ el('videoJoin').onclick=()=>enter(incoming);
+ el('videoLeave').onclick=()=>end();
+ el('videoMinimize').onclick=()=>dialog.close();
+ el('videoMic').onclick=()=>{const track=trackFor(0);if(track){track.enabled=!track.enabled;syncMedia();}};
+ el('videoCamera').onclick=()=>toggleVideo(1);
+ el('videoScreen').onclick=()=>toggleVideo(2);
+ dialog.addEventListener('cancel',event=>{
+  if(!state){event.preventDefault();end();}
+ });
+ window.addEventListener('pagehide',()=>{
+  if(!state&&!pending)return;
+  const call=state;
+  if(call)fetch('/api/video-calls',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({action:'leave',id:call.id,joinId:call.self}),keepalive:true}).catch(()=>{});
   reset();
  });
- setInterval(poll,1300);
- return {reset,updateButton,end,inUse:()=>busy||!!current};
+ setInterval(poll,1000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
+ return {reset,end,updateButton,inUse:()=>pending||!!state};
 };

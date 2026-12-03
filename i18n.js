@@ -370,6 +370,28 @@ const sessionUiTranslations={
 };
 for(const [locale,translations] of Object.entries(sessionUiTranslations))Object.assign(appTranslations[locale],translations);
 
+Object.assign(english,{
+ "Звонок": "Call",
+ "Входящий звонок": "Incoming call",
+ "Присоединиться": "Join",
+ "Присоединиться к звонку": "Join call",
+ "Выйти из звонка": "Leave call",
+ "Микрофон": "Microphone",
+ "Камера": "Camera",
+ "Показ экрана": "Share screen",
+ "Показ экрана недоступен в этом браузере": "Screen sharing is unavailable in this browser",
+ "Микрофон выключен": "Microphone muted",
+ "Не удалось включить камеру": "Could not start the camera",
+ "Не удалось начать показ экрана": "Could not start screen sharing",
+ "Ключ участника звонка недоступен": "Call participant key unavailable",
+ "Видео недоступно": "Video unavailable",
+ "Не удалось установить соединение. Для этой сети может понадобиться TURN.": "Could not connect. This network may require TURN.",
+ "В звонке уже шесть участников": "This call already has six participants",
+ "Звонок уже открыт на другом устройстве": "The call is already open on another device",
+ "Участник вышел из звонка": "The participant left the call",
+ "Подождите подключения участника": "Wait for the participant to connect."
+});
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 

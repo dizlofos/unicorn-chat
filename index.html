@@ -21,10 +21,20 @@
 </div></div><div class="transcript"><div id="chatEmpty" class="chat-empty"><img src="/app-icons/icon-180.png" alt=""><p>Выберите диалог</p></div>
 <div id="messages" class="messages"></div><button id="jumpLatest" type="button" class="alt" aria-label="К последним сообщениям" hidden>↓</button></div><section id="game" class="game" hidden><div class="game-top"><strong id="gameStatus"></strong><button id="hideGame" class="alt" type="button">Свернуть</button><button id="endGame" class="alt" type="button">Завершить</button></div><div id="board" class="board"></div></section>
 <form id="compose" class="compose" hidden><div id="replyDraft" class="reply-draft" hidden><span id="replyPreview"></span><button id="cancelReply" class="alt" type="button" aria-label="Отменить ответ">×</button></div><button id="attachButton" class="alt compose-tool" type="button" aria-label="Прикрепить файл" aria-haspopup="true" aria-expanded="false">📎</button><button id="stickerButton" class="alt compose-tool" type="button" aria-haspopup="dialog" aria-controls="stickerDialog" aria-label="Смайлики и стикеры">☺</button><textarea rows="1" maxlength="3000" aria-label="Сообщение" placeholder="Напишите сообщение…"></textarea><button id="voiceNoteButton" class="alt compose-tool" type="button" aria-label="Голосовое сообщение" hidden>🎙</button><button class="send-message" aria-label="Отправить" title="Отправить">➤</button></form></div></section></main>
-<section id="callPanel" class="call-panel" aria-live="polite" hidden>
-<strong id="callTitle"></strong><small id="callStatus"></small><div class="bar">
-<button id="acceptCall" type="button" hidden>Принять</button><button id="muteCall" type="button" class="alt" hidden>Выключить микрофон</button><button id="endCall" type="button" class="alt">Завершить</button>
-</div><audio id="callAudio" autoplay></audio></section>
+<dialog id="videoCallDialog" class="video-call" aria-labelledby="videoCallTitle">
+ <header class="video-call-header"><h2 id="videoCallTitle">Звонок</h2><button id="videoMinimize" type="button" class="alt" aria-label="Свернуть" title="Свернуть">⌄</button></header>
+ <p id="videoCallStatus" role="status"></p>
+ <div id="videoCallGrid" class="video-call-grid"></div>
+ <footer class="video-call-footer">
+  <button id="videoJoin" type="button" hidden>Присоединиться</button>
+  <div id="videoCallControls" class="video-call-controls" hidden>
+   <button id="videoMic" class="alt" type="button" aria-pressed="true">Микрофон</button>
+   <button id="videoCamera" class="alt" type="button" aria-pressed="false">Камера</button>
+   <button id="videoScreen" class="alt" type="button" aria-pressed="false">Показ экрана</button>
+  </div>
+  <button id="videoLeave" class="video-call-leave" type="button">Выйти из звонка</button>
+ </footer>
+</dialog>
 <button id="notice" class="toast" type="button" hidden></button>
 <dialog id="profileDialog" aria-labelledby="profileName"><span id="publicAvatar"></span><h2 id="profileName"></h2>
 <p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
