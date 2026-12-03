@@ -1016,16 +1016,16 @@ async function loadSessions(){
   const {sessions}=await api('sessions');if(account!==me||!sessionsDialog.open)return;
   const current=sessions.find(item=>item.current);
   $('currentSession').replaceChildren();
-  if(current){const title=document.createElement('strong');title.textContent=current.label+' · Это устройство';const last=document.createElement('small');last.textContent='Последняя активность: '+new Date(current.lastSeen||Date.now()).toLocaleString(appLocale);$('currentSession').append(title,last);}
+  if(current){const title=document.createElement('strong');title.textContent=current.label+' · '+t('Это устройство');const last=document.createElement('small');last.textContent=t('Последняя активность:')+' '+new Date(current.lastSeen||Date.now()).toLocaleString(appLocale);$('currentSession').append(title,last);}
   const others=sessions.filter(item=>!item.current);
   $('revokeOtherSessions').disabled=!others.length;
-  if(!others.length){const empty=document.createElement('div');empty.className='session-empty';empty.textContent='Других активных устройств нет';$('sessionList').append(empty);return;}
+  if(!others.length){const empty=document.createElement('div');empty.className='session-empty';empty.textContent=t('Других активных устройств нет');$('sessionList').append(empty);return;}
   for(const item of others){
    const row=document.createElement('div');row.className='session-item';
    const icon=document.createElement('span');icon.className='session-device-icon';icon.setAttribute('aria-hidden','true');icon.textContent=/Android|iPhone/i.test(item.label)?'▣':'▤';
    const info=document.createElement('span');info.className='session-info';const title=document.createElement('strong');title.textContent=item.label;
-   const last=document.createElement('small');last.textContent='Последняя активность: '+new Date(item.lastSeen||item.created||Date.now()).toLocaleString(appLocale);info.append(title,last);
-   const remove=document.createElement('button');remove.type='button';remove.className='alt';remove.textContent='×';remove.title='Завершить сеанс на этом устройстве';
+   const last=document.createElement('small');last.textContent=t('Последняя активность:')+' '+new Date(item.lastSeen||item.created||Date.now()).toLocaleString(appLocale);info.append(title,last);
+   const remove=document.createElement('button');remove.type='button';remove.className='alt';remove.textContent='×';remove.title=t('Завершить сеанс на этом устройстве');
    remove.onclick=async()=>{remove.disabled=true;try{await api('sessions/revoke',{id:item.id});await loadSessions();}catch(error){remove.disabled=false;sessionsStatus(error.message);}};
    row.append(icon,info,remove);$('sessionList').append(row);
   }
@@ -1033,7 +1033,7 @@ async function loadSessions(){
 }
 $('openSessions').onclick=()=>{dialog.close();sessionsDialog.showModal();loadSessions();};
 $('closeSessions').onclick=()=>sessionsDialog.close();
-$('revokeOtherSessions').onclick=async()=>{if(!confirm('Завершить сеансы Unicorn Chat на всех остальных устройствах?'))return;const button=$('revokeOtherSessions');button.disabled=true;try{await api('sessions/revoke',{allOther:true});await loadSessions();}catch(error){sessionsStatus(error.message);button.disabled=false;}};
+$('revokeOtherSessions').onclick=async()=>{if(!confirm(t('Завершить сеансы Unicorn Chat на всех остальных устройствах?')))return;const button=$('revokeOtherSessions');button.disabled=true;try{await api('sessions/revoke',{allOther:true});await loadSessions();}catch(error){sessionsStatus(error.message);button.disabled=false;}};
 $('addAccount').onclick=async()=>{
  await voice.end(true);dialog.close();addingAccount=true;generation++;$('workspace').hidden=true;$('logout').hidden=true;
  $('auth').reset();$('loginCode').hidden=true;$('resendLogin').hidden=true;
