@@ -150,7 +150,7 @@ window.createUnicornEmojiPicker=({draft})=>{
  const choose=emoji=>{
   if(draft.value.length-(end-start)+emoji.length>draft.maxLength)return;
   draft.setRangeText(emoji,start,end,'end');
-  dialog.close();draft.focus();
+  dialog.close();draft.focus({preventScroll:true});
  };
  for(const emoji of values){
   const button=document.createElement('button');button.type='button';button.className='alt';button.textContent=emoji;

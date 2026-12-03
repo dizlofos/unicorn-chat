@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-const draft=document.querySelector('textarea');
+const draft=document.querySelector('#compose textarea');
 let me='', peer='', contacts=[], ownAvatar=false, factor="off", mailAvailable=false, version=0;
 let generation=0, rendered='', listKey='', idle=false, addingAccount=false;
 let inboxCursor=null, noticeTimer, translation=localStorage.getItem('unicorn-translation')||'';
@@ -1235,8 +1235,17 @@ function showExpressiveTab(stickers){
   await loadPacks();selectPacks($('sendPack'),packs[0]?.id||'',true);await loadStickers();
  });
 }
-$('stickerButton').onclick=()=>{
- emojiPicker.remember();showExpressiveTab(false);stickerDialog.showModal();
+const stickerButton=$('stickerButton');
+stickerButton.addEventListener('pointerdown',event=>{
+ // Keep the keyboard in place until the tap is delivered as a click.
+ if(event.pointerType==='touch'&&event.isPrimary&&document.activeElement===draft)event.preventDefault();
+});
+stickerButton.onclick=()=>{
+ if(stickerDialog.open)return;
+ emojiPicker.remember();
+ draft.blur();
+ showExpressiveTab(false);
+ stickerDialog.showModal();
 };
 $('selectEmoji').onclick=()=>showExpressiveTab(false);
 $('selectStickers').onclick=()=>showExpressiveTab(true);
