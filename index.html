@@ -78,6 +78,7 @@
 <button id="editFromSettings" type="button" class="alt">Редактировать профиль</button>
 <section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label></section>
 <section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>
+<section><h3>Устройства</h3><button id="openSessions" type="button" class="alt">Активные сеансы</button></section>
 <section class="settings-options"><h3>Уведомления</h3>
 <label><input id="doNotDisturb" type="checkbox">Не беспокоить</label>
 <label><input id="previews" type="checkbox">Показывать текст в уведомлении</label>
@@ -85,7 +86,15 @@
 <small>Оповещения приходят, пока чат открыт.</small></section>
 <section><h3>Перевод</h3><label for="translationLanguage">Локальный автоперевод входящих сообщений</label>
 <select id="translationLanguage"><option value="">Выключен</option><option value="ru">Русский</option><option value="en">Английский</option><option value="de">Немецкий</option><option value="es">Испанский</option><option value="fr">Французский</option><option value="uk">Украинский</option></select><p id="translationHelp" hidden>Локальный перевод недоступен в этом браузере.</p></section>
-<button id="closeSettings" class="alt">Закрыть</button></dialog><div id="messageMenu" class="message-menu" role="group" aria-label="Действия с сообщением" hidden></div>
+<button id="closeSettings" class="alt">Закрыть</button></dialog>
+<dialog id="sessionsDialog" class="sessions-dialog" aria-labelledby="sessionsTitle">
+<div class="sessions-heading"><h2 id="sessionsTitle">Активные сеансы</h2><button id="closeSessions" class="alt" type="button" aria-label="Закрыть">×</button></div>
+<div class="session-current" id="currentSession"></div>
+<button id="revokeOtherSessions" class="session-revoke" type="button">Завершить другие сеансы</button>
+<small>Выход со всех устройств, кроме этого.</small>
+<h3 class="sessions-subtitle">Активные устройства</h3><div id="sessionList" class="session-list"></div>
+<p id="sessionsStatus" class="settings-status" role="status" hidden></p>
+</dialog><div id="messageMenu" class="message-menu" role="group" aria-label="Действия с сообщением" hidden></div>
 <input id="galleryFiles" class="visually-hidden" type="file" accept="image/*,video/*" multiple>
 <input id="documentFile" class="visually-hidden" type="file">
 <input id="musicFile" class="visually-hidden" type="file" accept="audio/*,.mp3,.m4a,.ogg,.wav,.aac,.flac">
