@@ -1,10 +1,11 @@
 import {games as gameKinds,initial as initialGame,move as gameMove,present as presentGame} from './mini-games.mjs';
 import http from 'node:http';
+import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomInt,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
 import {readFileSync,mkdirSync} from 'node:fs';
 
-const dir=process.env.DATA_DIR||'data';
+const dir=process.env.DATA_DIR||fileURLToPath(new URL('./data/',import.meta.url));
 mkdirSync(dir,{recursive:true,mode:0o700});
 const db=new DatabaseSync(dir+'/chat.sqlite');
 db.exec(`PRAGMA journal_mode=WAL;
@@ -115,7 +116,7 @@ function deviceLabel(agent=''){
  return system?browser+' · '+system:browser;
 }
 const cookie=(key,value,age=604800)=>key+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure;
-const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|; )'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
+const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|;\\s*)'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
 const deviceAccounts=device=>db.prepare(`SELECT DISTINCT s.name FROM device_sessions d JOIN sessions s ON s.token=d.token
  WHERE d.device=? AND s.expires>? ORDER BY s.name`).all(device,Date.now()).map(row=>row.name);
 const calls=new Map();
@@ -248,19 +249,6 @@ http.createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
-  let token=readCookie(req,'session'); const rawDevice=req.headers['x-unicorn-device']; const device=readCookie(req,'device')||(typeof rawDevice==='string'&&/^[a-f0-9]{64}$/.test(rawDevice)?rawDevice:null);
-  let session=token&&db.prepare('SELECT name,expires FROM sessions WHERE token=? AND expires>?').get(token,Date.now());
-  if(!session&&device){
-    session=db.prepare(`SELECT s.token,s.name,s.expires FROM device_sessions d JOIN sessions s ON s.token=d.token
-      WHERE d.device=? AND s.expires>? ORDER BY s.expires DESC LIMIT 1`).get(device,Date.now()-335*24*60*60*1000);
-    if(session){
-      token=session.token;
-      db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(Date.now()+sessionLifetime,token);
-      session.expires=Date.now()+sessionLifetime;
-      res.setHeader('Set-Cookie',[cookie('session',token,sessionCookieAge),cookie('device',device,deviceCookieAge)]);
-    }
-  }
-  const me=session?.name;
   const reply=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
   try{
     if((req.method==='GET'||req.method==='HEAD')&&publicFiles.has(p)){
@@ -268,6 +256,30 @@ http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':asset.type,'Content-Length':asset.content.length});
       return res.end(req.method==='HEAD'?undefined:asset.content);
     }
+    const now=Date.now();
+    const sessionCookie=readCookie(req,'session');
+    const deviceCookie=readCookie(req,'device');
+    const deviceHeader=req.headers['x-unicorn-device'];
+    const rememberedDevice=typeof deviceHeader==='string'&&/^[a-f0-9]{64}$/.test(deviceHeader)?deviceHeader:null;
+    let device=deviceCookie||rememberedDevice;
+    let token=sessionCookie;
+    let session=token&&db.prepare('SELECT name,expires FROM sessions WHERE token=? AND expires>?').get(token,now);
+    if(session){
+      const bound=db.prepare('SELECT device FROM device_sessions WHERE token=?').get(token);
+      device=bound?.device||randomBytes(32).toString('hex');
+      if(!bound)db.prepare('INSERT INTO device_sessions VALUES(?,?)').run(device,token);
+    }else{
+      const restore=db.prepare(`SELECT s.token,s.name,s.expires FROM device_sessions d JOIN sessions s ON s.token=d.token
+        WHERE d.device=? AND s.expires>? ORDER BY s.expires DESC,s.token LIMIT 1`);
+      session=device&&restore.get(device,now);
+      if(!session&&rememberedDevice&&rememberedDevice!==device){
+        device=rememberedDevice;
+        session=restore.get(device,now);
+      }
+      token=session?.token;
+      if(!session)device=null;
+    }
+    const me=session?.name;
     if(post&&(p==='/api/register'||p==='/api/login')){
       const now=Date.now(), ip=req.socket.remoteAddress;
       for(const [key,value] of attempts)if(value.until<now)attempts.delete(key);
@@ -305,7 +317,7 @@ http.createServer(async(req,res)=>{
       }
       const activeToken=randomBytes(32).toString('hex');
       const deviceToken=device||randomBytes(32).toString('hex');
-      db.prepare('DELETE FROM sessions WHERE expires<?').run(now-335*24*60*60*1000);
+      db.prepare('DELETE FROM sessions WHERE expires<?').run(now);
       db.prepare('DELETE FROM device_sessions WHERE token NOT IN (SELECT token FROM sessions)').run();
       if(me)db.prepare('INSERT OR IGNORE INTO device_sessions VALUES(?,?)').run(deviceToken,token);
       db.prepare(`DELETE FROM sessions WHERE name=? AND token IN
@@ -319,14 +331,21 @@ http.createServer(async(req,res)=>{
       res.setHeader('Set-Cookie',[cookie('session',activeToken,sessionCookieAge),cookie('device',deviceToken,deviceCookieAge)]);
       return reply({name,deviceToken});
     }
-    if(!me)fail(401,'Войдите в аккаунт');
+    if(!me)return reply({error:'Войдите в аккаунт',sessionRequired:true},401);
     assignBootstrapOwners();
     const authNow=Date.now();
-    if(session.expires-authNow<sessionLifetime*0.75){db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(authNow+sessionLifetime,token);res.setHeader('Set-Cookie',cookie('session',token,sessionCookieAge));}
-    if(device){db.prepare(`INSERT INTO device_details(device,label,user_agent,created,last_seen) VALUES(?,?,?,?,?)
+    const renew=session.expires-authNow<sessionLifetime*0.75;
+    if(renew)db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(authNow+sessionLifetime,token);
+    const cookies=[];
+    if(renew||token!==sessionCookie){
+      const seconds=renew?sessionCookieAge:Math.max(1,Math.ceil((session.expires-authNow)/1000));
+      cookies.push(cookie('session',token,seconds));
+    }
+    const detail=db.prepare(`INSERT INTO device_details(device,label,user_agent,created,last_seen) VALUES(?,?,?,?,?)
       ON CONFLICT(device) DO UPDATE SET label=excluded.label,user_agent=excluded.user_agent,last_seen=excluded.last_seen
       WHERE excluded.last_seen-device_details.last_seen>=60000`).run(device,deviceLabel(req.headers['user-agent']||''),req.headers['user-agent']||'',authNow,authNow);
-      res.appendHeader('Set-Cookie',cookie('device',device,deviceCookieAge));}
+    if(renew||device!==deviceCookie||detail.changes)cookies.push(cookie('device',device,deviceCookieAge));
+    if(cookies.length)res.setHeader('Set-Cookie',cookies);
     if(!post&&p==='/api/sessions'){
       const rows=db.prepare(`SELECT d.device,s.expires FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE s.name=? AND s.expires>? ORDER BY s.expires DESC`).all(me,authNow);

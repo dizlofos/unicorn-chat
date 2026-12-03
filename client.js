@@ -133,13 +133,17 @@ $('callBrowser').onclick=()=>window.unicornOpenBrowser?.();
 async function api(path, data){
  const opts=data===undefined?{}:data instanceof File?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
  opts.headers={...(opts.headers||{})};
- const deviceToken=localStorage.getItem('unicorn-device-token');
+ let deviceToken;
+ try{deviceToken=localStorage.getItem('unicorn-device-token');}catch{}
  if(deviceToken&&/^[a-f0-9]{64}$/.test(deviceToken))opts.headers['X-Unicorn-Device']=deviceToken;
- const response=await fetch('/api/'+path,opts);
+ const response=await fetch('/api/'+path,{...opts,credentials:'same-origin',cache:'no-store'});
  const result=await response.json();
- if(!response.ok)throw Object.assign(new Error(t(result.error)),{status:response.status,secondFactor:result.secondFactor});
- if(typeof result.deviceToken==='string'&&/^[a-f0-9]{64}$/.test(result.deviceToken))localStorage.setItem('unicorn-device-token',result.deviceToken);
- if(result.clearDevice)localStorage.removeItem('unicorn-device-token');
+ if(!response.ok)throw Object.assign(new Error(t(result.error)),{status:response.status,secondFactor:result.secondFactor,sessionRequired:result.sessionRequired===true});
+ try{
+  if(typeof result.deviceToken==='string'&&/^[a-f0-9]{64}$/.test(result.deviceToken)&&result.deviceToken!==deviceToken)
+   localStorage.setItem('unicorn-device-token',result.deviceToken);
+  if(result.clearDevice)localStorage.removeItem('unicorn-device-token');
+ }catch{}
  return result;
 }
 const route=(path,target=peer)=>path+'?peer='+encodeURIComponent(target);
@@ -674,13 +678,18 @@ function render(data){
  updateScroll();
  games?.render(data.game);
 }
+let connectionError='';
 async function refresh(){
  if(idle||addingAccount)return;
  idle=true;
  const stamp=generation;
+ let sessionChecked=false;
  try{
   const data=await api('people?active='+Number(!document.hidden));
+  sessionChecked=true;
   if(stamp!==generation)return;
+  if(connectionError&&$('error').textContent===connectionError)status();
+  connectionError='';
   if(me&&me!==data.me){resetAccount();return;}
   serverClockOffset=(data.now||Date.now())-Date.now();
   me=data.me;selfProfile=data.self;contacts=data.people;ownAvatar=data.avatar;factor=data.factor;mailAvailable=data.mailAvailable;
@@ -707,9 +716,15 @@ async function refresh(){
   }
  }catch(err){
   if(stamp!==generation)return;
-  if(err.status===401){
-   inboxCursor=null;$('auth').hidden=false;$('workspace').hidden=true;$('logout').hidden=true;
-  }else status(err.message);
+  if(!sessionChecked&&err.status===401&&err.sessionRequired){
+   if(connectionError&&$('error').textContent===connectionError)status();
+   connectionError='';
+   if(me)resetAccount();
+   $('auth').hidden=false;$('workspace').hidden=true;$('logout').hidden=true;
+  }else if(!sessionChecked){
+   connectionError=err.message;
+   status(connectionError);
+  }else if(err.status!==401)status(err.message);
  }finally{idle=false;}
 }
 async function act(fn){try{status();await fn();await refresh();}catch(err){status(err.message);}}
