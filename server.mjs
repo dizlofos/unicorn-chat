@@ -248,8 +248,18 @@ http.createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
-  const token=readCookie(req,'session'), device=readCookie(req,'device');
-  const session=token&&db.prepare('SELECT name,expires FROM sessions WHERE token=? AND expires>?').get(token,Date.now());
+  let token=readCookie(req,'session'); const device=readCookie(req,'device');
+  let session=token&&db.prepare('SELECT name,expires FROM sessions WHERE token=? AND expires>?').get(token,Date.now());
+  if(!session&&device){
+    session=db.prepare(`SELECT s.token,s.name,s.expires FROM device_sessions d JOIN sessions s ON s.token=d.token
+      WHERE d.device=? AND s.expires>? ORDER BY s.expires DESC LIMIT 1`).get(device,Date.now()-335*24*60*60*1000);
+    if(session){
+      token=session.token;
+      db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(Date.now()+sessionLifetime,token);
+      session.expires=Date.now()+sessionLifetime;
+      res.setHeader('Set-Cookie',[cookie('session',token,sessionCookieAge),cookie('device',device,deviceCookieAge)]);
+    }
+  }
   const me=session?.name;
   const reply=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
   try{
@@ -295,7 +305,7 @@ http.createServer(async(req,res)=>{
       }
       const activeToken=randomBytes(32).toString('hex');
       const deviceToken=device||randomBytes(32).toString('hex');
-      db.prepare('DELETE FROM sessions WHERE expires<?').run(now);
+      db.prepare('DELETE FROM sessions WHERE expires<?').run(now-335*24*60*60*1000);
       db.prepare('DELETE FROM device_sessions WHERE token NOT IN (SELECT token FROM sessions)').run();
       if(me)db.prepare('INSERT OR IGNORE INTO device_sessions VALUES(?,?)').run(deviceToken,token);
       db.prepare(`DELETE FROM sessions WHERE name=? AND token IN
@@ -347,6 +357,7 @@ http.createServer(async(req,res)=>{
       const target=device&&typeof name==='string'&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE d.device=? AND s.name=? AND s.expires>?`).get(device,name,Date.now());
       if(!target)fail(404,'Аккаунт не найден на этом устройстве');
+      db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(Date.now()+sessionLifetime,target.token);
       touchPresence.run(name,Date.now());
       res.setHeader('Set-Cookie',[cookie('session',target.token,sessionCookieAge),cookie('device',device,deviceCookieAge)]);
       return reply({name});
