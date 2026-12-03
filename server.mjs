@@ -248,7 +248,7 @@ http.createServer(async(req,res)=>{
   res.setHeader('Cache-Control','no-store');
   res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
-  let token=readCookie(req,'session'); const device=readCookie(req,'device');
+  let token=readCookie(req,'session'); const rawDevice=req.headers['x-unicorn-device']; const device=readCookie(req,'device')||(typeof rawDevice==='string'&&/^[a-f0-9]{64}$/.test(rawDevice)?rawDevice:null);
   let session=token&&db.prepare('SELECT name,expires FROM sessions WHERE token=? AND expires>?').get(token,Date.now());
   if(!session&&device){
     session=db.prepare(`SELECT s.token,s.name,s.expires FROM device_sessions d JOIN sessions s ON s.token=d.token
@@ -317,7 +317,7 @@ http.createServer(async(req,res)=>{
         .run(deviceToken,deviceLabel(req.headers['user-agent']||''),req.headers['user-agent']||'',now,now);
       touchPresence.run(name,Date.now());
       res.setHeader('Set-Cookie',[cookie('session',activeToken,sessionCookieAge),cookie('device',deviceToken,deviceCookieAge)]);
-      return reply({name});
+      return reply({name,deviceToken});
     }
     if(!me)fail(401,'Войдите в аккаунт');
     assignBootstrapOwners();
@@ -367,7 +367,7 @@ http.createServer(async(req,res)=>{
       db.prepare('DELETE FROM device_sessions WHERE token=?').run(token);
       const next=device&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE d.device=? AND s.expires>? LIMIT 1`).get(device,Date.now());
-      res.setHeader('Set-Cookie',[cookie('session',next?.token||'',next?sessionCookieAge:0),cookie('device',device||'',next?deviceCookieAge:0)]);return reply({});
+      res.setHeader('Set-Cookie',[cookie('session',next?.token||'',next?sessionCookieAge:0),cookie('device',device||'',next?deviceCookieAge:0)]);return reply({clearDevice:!next});
     }
     if(!post&&p==='/api/call-config')return reply({iceServers:iceServers(me)});
     if(p==='/api/calls'){
@@ -510,7 +510,7 @@ http.createServer(async(req,res)=>{
         FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id
         LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
-      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable});
+      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable,deviceToken:device||null});
     }
     if(!post&&p==='/api/avatar'){
       const target=url.searchParams.get('name');
