@@ -798,12 +798,98 @@ $('compose').onsubmit=event=>{
   else if(drafts.get(target)?.text===text)drafts.delete(target);
  });
 };
-$('file').onchange=event=>{
- const file=event.target.files[0], target=peer, account=me;event.target.value='';
- if(!file)return;
- if(file.size>8*1024*1024)return status(t('Максимальный размер файла — 8 МБ'));
- media.previewSend(file,async()=>{await sendAttachment(file,unicornMediaKind(file),target,account);refresh();});
+const attachmentMenu=$('attachmentMenu'),galleryPreview=$('galleryPreview');
+let galleryFiles=[],gallerySelected=new Set(),galleryURLs=new Map(),galleryTarget='',galleryAccount='';
+function closeAttachmentMenu(){attachmentMenu.hidden=true;$('attachButton').setAttribute('aria-expanded','false');}
+function positionAttachmentMenu(){
+ const rect=$('attachButton').getBoundingClientRect();
+ const width=attachmentMenu.offsetWidth,height=attachmentMenu.offsetHeight;
+ attachmentMenu.style.left=Math.max(8,Math.min(rect.left,innerWidth-width-8))+'px';
+ attachmentMenu.style.top=Math.max(8,rect.top-height-8)+'px';
+}
+$('attachButton').onclick=()=>{
+ if(attachmentMenu.hidden){
+  attachmentMenu.hidden=false;$('attachButton').setAttribute('aria-expanded','true');positionAttachmentMenu();
+ }else closeAttachmentMenu();
 };
+attachmentMenu.onclick=event=>{
+ const option=event.target.closest('button[data-attachment]');
+ if(!option)return;
+ closeAttachmentMenu();
+ if(option.dataset.attachment==='gallery')$('galleryFiles').click();
+ if(option.dataset.attachment==='document')$('documentFile').click();
+ if(option.dataset.attachment==='music')$('musicFile').click();
+ if(option.dataset.attachment==='media')$('openMedia').click();
+};
+document.addEventListener('pointerdown',event=>{
+ if(!attachmentMenu.hidden&&!attachmentMenu.contains(event.target)&&event.target!==$('attachButton'))closeAttachmentMenu();
+});
+document.addEventListener('keydown',event=>{if(event.key==='Escape')closeAttachmentMenu();});
+window.addEventListener('resize',closeAttachmentMenu);
+function clearGallery(){
+ for(const url of galleryURLs.values())URL.revokeObjectURL(url);
+ galleryURLs.clear();galleryFiles=[];gallerySelected.clear();$('galleryGrid').replaceChildren();
+ $('sendGallery').disabled=false;$('galleryStatus').hidden=true;
+}
+function renderGallery(){
+ $('galleryGrid').replaceChildren(...galleryFiles.map((file,index)=>{
+  const tile=document.createElement('div');tile.className='gallery-tile';
+  tile.classList.toggle('selected',gallerySelected.has(index));
+  const preview=document.createElement(file.type.startsWith('video/')?'video':file.type.startsWith('image/')?'img':'span');
+  if(preview.tagName==='IMG')preview.alt=file.name;
+  if(preview.tagName==='VIDEO'){preview.muted=true;preview.playsInline=true;preview.preload='metadata';}
+  if(preview.tagName==='SPAN')preview.textContent='▤';
+  let url=galleryURLs.get(file);
+  if(!url){url=URL.createObjectURL(file);galleryURLs.set(file,url);}
+  if(preview.tagName!=='SPAN')preview.src=url;
+  const marker=document.createElement('button');marker.type='button';marker.className='gallery-select';
+  marker.setAttribute('aria-label',gallerySelected.has(index)?'Снять выбор':'Выбрать');
+  marker.textContent=gallerySelected.has(index)?'✓':'';
+  marker.onclick=()=>{gallerySelected.has(index)?gallerySelected.delete(index):gallerySelected.add(index);renderGallery();};
+  const label=document.createElement('span');label.className='gallery-filename';label.textContent=file.name;
+  const remove=document.createElement('button');remove.type='button';remove.className='gallery-remove alt';remove.textContent='×';remove.setAttribute('aria-label','Убрать файл');
+  remove.onclick=()=>{const old=galleryURLs.get(file);if(old)URL.revokeObjectURL(old);galleryURLs.delete(file);galleryFiles.splice(index,1);gallerySelected=new Set([...gallerySelected].filter(selected=>selected!==index).map(selected=>selected>index?selected-1:selected));renderGallery();};
+  tile.onclick=event=>{if(event.target.closest('button'))return;gallerySelected.has(index)?gallerySelected.delete(index):gallerySelected.add(index);renderGallery();};
+  tile.append(preview,marker,remove,label);return tile;
+ }));
+ $('sendGallery').disabled=!gallerySelected.size;
+}
+$('galleryFiles').onchange=event=>{
+ const files=[...event.currentTarget.files];event.currentTarget.value='';
+ const valid=files.filter(file=>file.size<=8*1024*1024);
+ if(valid.length!==files.length)status(t('Максимальный размер файла — 8 МБ'));
+ if(!valid.length)return;
+ if(!galleryPreview.open){clearGallery();galleryTarget=peer;galleryAccount=me;galleryPreview.showModal();}
+ for(const file of valid){gallerySelected.add(galleryFiles.length);galleryFiles.push(file);}
+ renderGallery();
+};
+function openSingleFile(input){
+ input.onchange=event=>{
+  const file=event.currentTarget.files[0],target=peer,account=me;event.currentTarget.value='';
+  if(!file)return;
+  if(file.size>8*1024*1024)return status(t('Максимальный размер файла — 8 МБ'));
+  media.previewSend(file,async()=>{await sendAttachment(file,unicornMediaKind(file),target,account);refresh();});
+ };
+}
+openSingleFile($('documentFile'));openSingleFile($('musicFile'));
+$('sendGallery').onclick=async()=>{
+ if(!gallerySelected.size||$('sendGallery').disabled)return;
+ const queue=[...gallerySelected].map(index=>galleryFiles[index]).filter(Boolean);
+ const target=galleryTarget,account=galleryAccount;
+ $('sendGallery').disabled=$('closeGallery').disabled=true;
+ $('galleryStatus').hidden=true;
+ try{
+  for(const file of queue){
+   if(account!==me||target!==peer)throw new Error(t('Аккаунт изменился'));
+   await sendAttachment(file,unicornMediaKind(file),target,account);
+  }
+  galleryPreview.close();refresh();
+ }catch(error){$('galleryStatus').textContent=error.message;$('galleryStatus').hidden=false;}
+ finally{$('sendGallery').disabled=false;$('closeGallery').disabled=false;}
+};
+$('closeGallery').onclick=()=>galleryPreview.close();
+galleryPreview.onclose=clearGallery;
+
 const dialog=$('settingsDialog'), security=$('security');
 function settingsStatus(text=''){
  $('settingsStatus').textContent=text;$('settingsStatus').hidden=!text;
