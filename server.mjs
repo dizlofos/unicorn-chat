@@ -17,6 +17,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS email_factors(name TEXT PRIMARY KEY, address
 CREATE TABLE IF NOT EXISTS email_codes(name TEXT, purpose TEXT, address TEXT, hash TEXT,
   expires INTEGER, sent INTEGER, attempts INTEGER, PRIMARY KEY(name,purpose));`);
 db.exec(`CREATE TABLE IF NOT EXISTS device_sessions(device TEXT, token TEXT UNIQUE, PRIMARY KEY(device,token));
+CREATE TABLE IF NOT EXISTS device_details(device TEXT PRIMARY KEY,label TEXT NOT NULL,user_agent TEXT NOT NULL DEFAULT '',created INTEGER NOT NULL,last_seen INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS groups_chat(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, owner TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS group_members(room TEXT, name TEXT, PRIMARY KEY(room,name));
 CREATE TABLE IF NOT EXISTS global_owners(account TEXT PRIMARY KEY);
@@ -106,6 +107,13 @@ function knows(me,target){
     .get(me,target,me,target,target,me,me,target);
 }
 const secure=process.env.SECURE_COOKIE==='1'?'; Secure':'';
+const sessionLifetime=30*24*60*60*1000,sessionCookieAge=30*24*60*60,deviceCookieAge=365*24*60*60;
+const deviceRef=device=>createHash('sha256').update(device).digest('hex');
+function deviceLabel(agent=''){
+ const browser=/Edg\//.test(agent)?'Edge':/Firefox\//.test(agent)?'Firefox':/Chrome\//.test(agent)?'Chrome':/Safari\//.test(agent)?'Safari':'Браузер';
+ const system=/Android/.test(agent)?'Android':/iPhone|iPad/.test(agent)?'iPhone/iPad':/Windows/.test(agent)?'Windows':/Mac OS/.test(agent)?'macOS':/Linux/.test(agent)?'Linux':'';
+ return system?browser+' · '+system:browser;
+}
 const cookie=(key,value,age=604800)=>key+'='+value+'; Path=/; HttpOnly; SameSite=Strict; Max-Age='+age+secure;
 const readCookie=(req,key)=>(req.headers.cookie||'').match(new RegExp('(?:^|; )'+key+'=([a-f0-9]{64})(?=;|$)'))?.[1];
 const deviceAccounts=device=>db.prepare(`SELECT DISTINCT s.name FROM device_sessions d JOIN sessions s ON s.token=d.token
@@ -241,7 +249,8 @@ http.createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
   const url=new URL(req.url,'http://localhost'), p=url.pathname, post=req.method==='POST';
   const token=readCookie(req,'session'), device=readCookie(req,'device');
-  const me=token&&db.prepare('SELECT name FROM sessions WHERE token=? AND expires>?').get(token,Date.now())?.name;
+  const session=token&&db.prepare('SELECT name,expires FROM sessions WHERE token=? AND expires>?').get(token,Date.now());
+  const me=session?.name;
   const reply=(value,status=200)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
   try{
     if((req.method==='GET'||req.method==='HEAD')&&publicFiles.has(p)){
@@ -291,14 +300,47 @@ http.createServer(async(req,res)=>{
       if(me)db.prepare('INSERT OR IGNORE INTO device_sessions VALUES(?,?)').run(deviceToken,token);
       db.prepare(`DELETE FROM sessions WHERE name=? AND token IN
         (SELECT token FROM device_sessions WHERE device=?)`).run(name,deviceToken);
-      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(activeToken,name,now+604800000);
+      db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(activeToken,name,now+sessionLifetime);
       db.prepare('INSERT INTO device_sessions VALUES(?,?)').run(deviceToken,activeToken);
+      db.prepare(`INSERT INTO device_details(device,label,user_agent,created,last_seen) VALUES(?,?,?,?,?)
+        ON CONFLICT(device) DO UPDATE SET label=excluded.label,user_agent=excluded.user_agent,last_seen=excluded.last_seen`)
+        .run(deviceToken,deviceLabel(req.headers['user-agent']||''),req.headers['user-agent']||'',now,now);
       touchPresence.run(name,Date.now());
-      res.setHeader('Set-Cookie',[cookie('session',activeToken),cookie('device',deviceToken)]);
+      res.setHeader('Set-Cookie',[cookie('session',activeToken,sessionCookieAge),cookie('device',deviceToken,deviceCookieAge)]);
       return reply({name});
     }
     if(!me)fail(401,'Войдите в аккаунт');
     assignBootstrapOwners();
+    const authNow=Date.now();
+    if(session.expires-authNow<sessionLifetime*0.75){db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(authNow+sessionLifetime,token);res.setHeader('Set-Cookie',cookie('session',token,sessionCookieAge));}
+    if(device){db.prepare(`INSERT INTO device_details(device,label,user_agent,created,last_seen) VALUES(?,?,?,?,?)
+      ON CONFLICT(device) DO UPDATE SET label=excluded.label,user_agent=excluded.user_agent,last_seen=excluded.last_seen
+      WHERE excluded.last_seen-device_details.last_seen>=60000`).run(device,deviceLabel(req.headers['user-agent']||''),req.headers['user-agent']||'',authNow,authNow);
+      res.appendHeader('Set-Cookie',cookie('device',device,deviceCookieAge));}
+    if(!post&&p==='/api/sessions'){
+      const rows=db.prepare(`SELECT d.device,s.expires FROM device_sessions d JOIN sessions s ON s.token=d.token
+        WHERE s.name=? AND s.expires>? ORDER BY s.expires DESC`).all(me,authNow);
+      const seen=new Set();
+      const sessions=rows.filter(row=>{if(seen.has(row.device))return false;seen.add(row.device);return true;}).map(row=>{
+        const detail=db.prepare('SELECT label,created,last_seen FROM device_details WHERE device=?').get(row.device);
+        return {id:deviceRef(row.device),label:detail?.label||'Устройство',created:detail?.created||0,lastSeen:detail?.last_seen||0,current:row.device===device};
+      });
+      return reply({currentId:device?deviceRef(device):null,sessions});
+    }
+    if(post&&p==='/api/sessions/revoke'){
+      const body=await json(req);
+      if(body.allOther===true){db.prepare(`DELETE FROM sessions WHERE name=? AND token IN
+        (SELECT d.token FROM device_sessions d WHERE d.device<>?)`).run(me,device||'');}
+      else if(typeof body.id==='string'&&/^[a-f0-9]{64}$/.test(body.id)){
+        const target=db.prepare('SELECT device FROM device_details').all().find(row=>deviceRef(row.device)===body.id)?.device;
+        if(!target)fail(404,'Устройство не найдено');
+        if(target===device)fail(400,'Нельзя завершить текущий сеанс');
+        db.prepare(`DELETE FROM sessions WHERE name=? AND token IN
+          (SELECT token FROM device_sessions WHERE device=?)`).run(me,target);
+      }else fail(400,'Укажите устройство или allOther');
+      db.prepare('DELETE FROM device_sessions WHERE token NOT IN (SELECT token FROM sessions)').run();
+      return reply({});
+    }
     if(!post&&p==='/api/accounts')return reply({accounts:(device?deviceAccounts(device):[me]).map(publicProfile)});
     if(post&&p==='/api/switch'){
       const {name}=await json(req);
@@ -306,7 +348,7 @@ http.createServer(async(req,res)=>{
         WHERE d.device=? AND s.name=? AND s.expires>?`).get(device,name,Date.now());
       if(!target)fail(404,'Аккаунт не найден на этом устройстве');
       touchPresence.run(name,Date.now());
-      res.setHeader('Set-Cookie',cookie('session',target.token));
+      res.setHeader('Set-Cookie',[cookie('session',target.token,sessionCookieAge),cookie('device',device,deviceCookieAge)]);
       return reply({name});
     }
     if(post&&p==='/api/logout'){
@@ -314,7 +356,7 @@ http.createServer(async(req,res)=>{
       db.prepare('DELETE FROM device_sessions WHERE token=?').run(token);
       const next=device&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE d.device=? AND s.expires>? LIMIT 1`).get(device,Date.now());
-      res.setHeader('Set-Cookie',cookie('session',next?.token||'',next?604800:0));return reply({});
+      res.setHeader('Set-Cookie',[cookie('session',next?.token||'',next?sessionCookieAge:0),cookie('device',device||'',next?deviceCookieAge:0)]);return reply({});
     }
     if(!post&&p==='/api/call-config')return reply({iceServers:iceServers(me)});
     if(p==='/api/calls'){
