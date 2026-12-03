@@ -392,6 +392,13 @@ Object.assign(english,{
  "Подождите подключения участника": "Wait for the participant to connect."
 });
 
+Object.assign(english,{
+ "Разрешите камеру в настройках Android: Приложения → Unicorn Chat → Разрешения → Камера. Затем снова нажмите «Камера».": "Allow camera access in Android Settings under Apps → Unicorn Chat → Permissions → Camera. Then tap Camera again.",
+ "Разрешите камеру для этого сайта в настройках браузера. Затем снова нажмите «Камера».": "Allow this site to use the camera in your browser settings, then tap Camera again.",
+ "Камера не найдена. Проверьте, доступна ли она на телефоне.": "No camera found. Check whether a camera is available on your phone.",
+ "Камера не запускается. Закройте другие приложения, которые её используют, и попробуйте снова.": "The camera could not start. Close other apps using it and try again."
+});
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 

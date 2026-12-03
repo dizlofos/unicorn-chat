@@ -24,6 +24,10 @@
 <dialog id="videoCallDialog" class="video-call" aria-labelledby="videoCallTitle">
  <header class="video-call-header"><h2 id="videoCallTitle">Звонок</h2><button id="videoMinimize" type="button" class="alt" aria-label="Свернуть" title="Свернуть">⌄</button></header>
  <p id="videoCallStatus" role="status"></p>
+ <div id="videoCameraHelp" class="video-camera-help" hidden>
+  <p id="videoCameraHelpText" role="status"></p>
+  <button id="videoCameraBrowser" type="button" class="alt" hidden>Открыть в Chrome</button>
+ </div>
  <div id="videoCallGrid" class="video-call-grid"></div>
  <footer class="video-call-footer">
   <button id="videoJoin" type="button" hidden>Присоединиться</button>

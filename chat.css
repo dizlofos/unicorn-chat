@@ -298,3 +298,7 @@ button.video-call-leave:hover:not(:disabled) { background:#91263d }
  .video-call-footer { bottom:-12px }
  .video-call-controls button { padding-inline:8px }
 }
+
+.video-camera-help { margin:0 0 12px; padding:10px; border:1px solid var(--border); border-radius:9px; background:var(--panel-soft) }
+.video-camera-help p { margin:0; color:var(--text); overflow-wrap:anywhere }
+.video-camera-help button { margin-top:8px }

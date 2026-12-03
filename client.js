@@ -1432,6 +1432,7 @@ window.addEventListener('message',event=>{
   try{port.postMessage(JSON.stringify({audioMode:enabled,requestId:id}));}catch{finish();}
  });
  window.unicornOpenBrowser=()=>port.postMessage(JSON.stringify({openBrowser:true}));
+ window.dispatchEvent(new Event('unicorn-native-ready'));
  window.unicornNativeNotify=(title,body)=>port.postMessage(JSON.stringify(
   title?{title:title.slice(0,80),body:body.slice(0,220)}:{permission:true}
  ));

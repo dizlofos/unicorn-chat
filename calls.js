@@ -33,10 +33,27 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
  const kinds=['audio','video','video'];
  const names=['mic','camera','screen'];
  let state=null, incoming=null, available=null, pending=false, polling=false, revision=0, ack=0;
- let input=null, camera=null, screen=null, iceConfig=null;
+ let input=null, camera=null, screen=null, iceConfig=null, cameraHelp='';
  const acquiring=new Set();
 
  function message(text=''){el('videoCallStatus').textContent=text;}
+ function showCameraHelp(text=''){
+  cameraHelp=text;
+  el('videoCameraHelpText').textContent=text;
+  el('videoCameraHelp').hidden=!text;
+  el('videoCameraBrowser').hidden=!text||!window.unicornOpenBrowser;
+ }
+ function cameraFailure(error){
+  if(['NotAllowedError','PermissionDeniedError','SecurityError'].includes(error?.name))
+   return t(window.unicornOpenBrowser
+    ?'Разрешите камеру в настройках Android: Приложения → Unicorn Chat → Разрешения → Камера. Затем снова нажмите «Камера».'
+    :'Разрешите камеру для этого сайта в настройках браузера. Затем снова нажмите «Камера».');
+  if(['NotFoundError','DevicesNotFoundError'].includes(error?.name))
+   return t('Камера не найдена. Проверьте, доступна ли она на телефоне.');
+  if(['NotReadableError','AbortError','TrackStartError'].includes(error?.name))
+   return t('Камера не запускается. Закройте другие приложения, которые её используют, и попробуйте снова.');
+  return t('Не удалось включить камеру');
+ }
  function open(){
   if(!dialog.open)dialog.showModal();
  }
@@ -113,7 +130,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   revision++;pending=false;ack=0;state=null;incoming=null;iceConfig=null;
   for(const id of links.keys())drop(id);
   stop(input);stop(camera);stop(screen);input=camera=screen=null;acquiring.clear();
-  dialog.close();render();message();
+  dialog.close();render();message();showCameraHelp();
   window.unicornNativeAudio?.(false);
  }
  function request(action,data={},call=state){
@@ -303,6 +320,16 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   for(const link of links.values())queue(link,()=>replaceTracks(link));
   render();
  }
+ async function captureCamera(stamp){
+  try{
+   return await mediaDevices.getUserMedia({video:{facingMode:{ideal:'user'}},audio:false});
+  }catch(error){
+   if(stamp!==revision||!['NotReadableError','AbortError','OverconstrainedError'].includes(error?.name))throw error;
+   await new Promise(resolve=>setTimeout(resolve,240));
+   if(stamp!==revision)throw error;
+   return mediaDevices.getUserMedia({video:true,audio:false});
+  }
+ }
  async function toggleVideo(index){
   if(!state||acquiring.has(index))return;
   const existing=index===1?camera:screen;
@@ -313,8 +340,12 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   if(index===2&&!mediaDevices.getDisplayMedia)return;
   const stamp=revision;
   acquiring.add(index);controls();
+  if(index===1)showCameraHelp();
   try{
-   const captured=await (index===1?mediaDevices.getUserMedia({video:true,audio:false}):mediaDevices.getDisplayMedia({video:true,audio:false}));
+   // Call getUserMedia directly from the camera tap so the host can prompt.
+   const captured=await (index===1
+    ?captureCamera(stamp)
+    :mediaDevices.getDisplayMedia({video:true,audio:false}));
    if(stamp!==revision){stop(captured);return;}
    const track=captured.getVideoTracks()[0];
    if(!track){stop(captured);throw new Error(t('Видео недоступно'));}
@@ -326,7 +357,10 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
    },{once:true});
    syncMedia();
   }catch(error){
-   if(stamp===revision&&error.name!=='AbortError')message(t(index===1?'Не удалось включить камеру':'Не удалось начать показ экрана'));
+   if(stamp===revision){
+    if(index===1)showCameraHelp(cameraFailure(error));
+    else if(error.name!=='AbortError')message(t('Не удалось начать показ экрана'));
+   }
   }finally{if(stamp===revision){acquiring.delete(index);controls();}}
  }
  button.onclick=()=>{
@@ -338,6 +372,12 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
  el('videoMinimize').onclick=()=>dialog.close();
  el('videoMic').onclick=()=>{const track=trackFor(0);if(track){track.enabled=!track.enabled;syncMedia();}};
  el('videoCamera').onclick=()=>toggleVideo(1);
+ el('videoCameraBrowser').onclick=async()=>{
+  if(!window.unicornOpenBrowser)return;
+  await end(true);
+  window.unicornOpenBrowser();
+ };
+ window.addEventListener('unicorn-native-ready',()=>{if(cameraHelp)showCameraHelp(cameraHelp);});
  el('videoScreen').onclick=()=>toggleVideo(2);
  dialog.addEventListener('cancel',event=>{
   if(!state){event.preventDefault();end();}
