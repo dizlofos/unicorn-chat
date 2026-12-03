@@ -1279,7 +1279,7 @@ $('stickerFile').onchange=event=>{
  if(file&&pack)stickerAction('stickStatus',async()=>{await api('stickers?pack='+encodeURIComponent(pack),file);await loadStickers(true);});
 };
 
-const topicDialog=$('topicDialog'), topicForm=$('topicForm');
+const topicDialog=$('topicDialog'), topicForm=$('newTopicForm');
 function topicRoot(person=selectedContact()){return person?.parent||person?.name||'';}
 function renderTopics(){
  const selected=selectedContact(), root=topicRoot(selected), isParent=selected?.name===root;
