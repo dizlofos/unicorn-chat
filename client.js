@@ -132,9 +132,14 @@ function status(text=''){
 $('callBrowser').onclick=()=>window.unicornOpenBrowser?.();
 async function api(path, data){
  const opts=data===undefined?{}:data instanceof File?{method:'POST',body:data}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)};
+ opts.headers={...(opts.headers||{})};
+ const deviceToken=localStorage.getItem('unicorn-device-token');
+ if(deviceToken&&/^[a-f0-9]{64}$/.test(deviceToken))opts.headers['X-Unicorn-Device']=deviceToken;
  const response=await fetch('/api/'+path,opts);
  const result=await response.json();
  if(!response.ok)throw Object.assign(new Error(t(result.error)),{status:response.status,secondFactor:result.secondFactor});
+ if(typeof result.deviceToken==='string'&&/^[a-f0-9]{64}$/.test(result.deviceToken))localStorage.setItem('unicorn-device-token',result.deviceToken);
+ if(result.clearDevice)localStorage.removeItem('unicorn-device-token');
  return result;
 }
 const route=(path,target=peer)=>path+'?peer='+encodeURIComponent(target);
