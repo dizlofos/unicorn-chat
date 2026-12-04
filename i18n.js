@@ -416,6 +416,8 @@ Object.assign(english, {
  "Удалить группу может только её создатель":"Only the group creator can delete the group"
 });
 
+Object.assign(english,{"Активность на ПК":"Desktop activity","Показывать музыку и игры":"Share music and games","Этот статус виден собеседникам, пока открыт Unicorn Chat.":"People you chat with can see this status while Unicorn Chat is open.","Слушает {activity}":"Listening to {activity}","Играет в {activity}":"Playing {activity}"});
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 

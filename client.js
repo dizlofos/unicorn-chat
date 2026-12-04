@@ -11,7 +11,7 @@ let selfProfile=null, searchGeneration=0, sharing=false, lastShare=0;
 const myNick=()=>selfProfile?.nickname||me;
 const selectedContact=()=>contacts.find(item=>item.name===peer);
 const lastSeenFormat=new Intl.RelativeTimeFormat(appLocale,{numeric:'always'});
-let serverClockOffset=0, profilePresence=null;
+let serverClockOffset=0, profilePresence=null, profileActivityUntil=0;
 function presenceText(person){
  if(!Number.isFinite(person?.lastSeen)||person.lastSeen<=0)return t('Не в сети');
  const elapsed=Math.max(0,Date.now()+serverClockOffset-person.lastSeen);
@@ -26,6 +26,81 @@ function presenceText(person){
  if(days<365)return t('Был(а) ')+lastSeenFormat.format(-Math.floor(days/30),'month');
  return t('Был(а) год назад или раньше');
 }
+const activityLabels={
+ "spotify": "Spotify",
+ "youtube-music": "YouTube Music",
+ "roblox": "Roblox",
+ "cs2": "Counter-Strike 2",
+ "dota2": "Dota 2",
+ "valorant": "VALORANT",
+ "fortnite": "Fortnite",
+ "minecraft": "Minecraft",
+ "gta-v": "GTA V",
+ "overwatch": "Overwatch",
+ "rocket-league": "Rocket League",
+ "apex-legends": "Apex Legends",
+ "terraria": "Terraria",
+ "stardew-valley": "Stardew Valley",
+ "hades": "Hades"
+};
+function activityText(person){
+ const id=person?.activity;
+ if(!Object.hasOwn(activityLabels,id))return '';
+ return t(id==='spotify'||id==='youtube-music'?'Слушает {activity}':'Играет в {activity}').replace('{activity}',activityLabels[id]);
+}
+function renderProfilePresence(person){
+ $('publicPresence').textContent=presenceText(person);
+ const activity=activityText(person);
+ $('publicActivity').textContent=activity;
+ $('publicActivity').hidden=!activity;
+}
+const shareActivity=$('shareDesktopActivity');
+const nativeActivityAvailable=typeof window.unicornReadActivity==='function';
+const activityPreference=account=>'unicorn-activity:'+account;
+let activityPending=false, activityEpoch=0, activityAnnounced='', activityUpload=Promise.resolve();
+function showActivitySetting(){
+ $('desktopActivitySetting').hidden=!nativeActivityAvailable;
+ shareActivity.checked=!!me&&localStorage.getItem(activityPreference(me))==='1';
+}
+function uploadActivity(account,name){
+ const task=activityUpload.then(()=>{
+  if(me===account)return api('desktop-activity',{name});
+ });
+ activityUpload=task.catch(()=>{});
+ return task;
+}
+async function desktopActivityTick(){
+ const account=me, epoch=activityEpoch;
+ if(!nativeActivityAvailable||!account||activityPending||localStorage.getItem(activityPreference(account))!=='1')return;
+ activityPending=true;
+ try{
+  let result=await window.unicornReadActivity();
+  for(let tries=0;result===null&&tries<4&&me===account&&epoch===activityEpoch;tries++){
+   await new Promise(resolve=>setTimeout(resolve,750));
+   if(me!==account||epoch!==activityEpoch)return;
+   result=await window.unicornReadActivity();
+  }
+  if(result===null)return;
+  if(me!==account||epoch!==activityEpoch)return;
+  const name=Object.hasOwn(activityLabels,result)?result:'';
+  if(name||activityAnnounced===account){
+   await uploadActivity(account,name);
+   if(me===account&&epoch===activityEpoch)activityAnnounced=name?account:'';
+  }
+ }catch{}finally{activityPending=false;}
+}
+shareActivity.onchange=async()=>{
+ if(!me)return;
+ const account=me;
+ localStorage.setItem(activityPreference(account),shareActivity.checked?'1':'0');
+ activityEpoch++;
+ if(shareActivity.checked){desktopActivityTick();return;}
+ try{
+  await uploadActivity(account,'');
+  if(me===account)activityAnnounced='';
+ }catch(error){settingsStatus(error.message);}
+};
+setInterval(desktopActivityTick,12000);
 const translators=new Map();
 let games=null,voice=null,emojiPicker=null,voiceNotes=null,media=null;
 const hasTranslator=()=>typeof window.LanguageDetector!=='undefined'&&typeof window.Translator!=='undefined';
@@ -165,12 +240,12 @@ async function openProfile(name){
   const account=me;
   const {person}=await api('profile?name='+encodeURIComponent(name));
   if(account!==me)return;
-  profilePresence=person;
+  profilePresence=person;profileActivityUntil=Date.now()+45000;
   $('publicAvatar').replaceChildren(avatar(person.nickname,person.avatar,person.name));
   $('profileName').textContent=person.nickname;
   $('publicUsername').textContent='@'+person.username;
   $('creatorProfileBadge').hidden=!person.isOwner;
-  $('publicPresence').textContent=presenceText(person);
+  renderProfilePresence(person);
   $('publicBio').textContent=person.bio;
   $('publicBio').hidden=!person.bio;
   $('profileDialog').showModal();
@@ -186,6 +261,11 @@ function contactTitle(){
   presence.textContent=presenceText(selected);
   presence.dataset.online=String(presence.textContent===t('В сети'));
   title.replaceChildren(profileLink(selected,true),presence);
+  const activity=activityText(selected);
+  if(activity){
+   const label=document.createElement('span');label.className='contact-activity';label.textContent=activity;
+   title.append(label);
+  }
  }
 }
 let filter='all', latestShown=0, readPending=false;
@@ -852,8 +932,10 @@ async function refresh(){
   connectionError='';
   if(me&&me!==data.me){resetAccount();return;}
   serverClockOffset=(data.now||Date.now())-Date.now();
+  const freshAccount=!me;
   me=data.me;selfProfile=data.self;contacts=data.people;ownAvatar=data.avatar;factor=data.factor;mailAvailable=data.mailAvailable;
   $('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('me').textContent=myNick();
+  if(freshAccount)desktopActivityTick();
   if(!$('doNotDisturb').disabled)$('doNotDisturb').checked=!!selfProfile.dnd;
   $('ownerBadge').hidden=!selfProfile.isOwner;
   if(pendingChat){
@@ -865,7 +947,7 @@ async function refresh(){
   if($('profileDialog').open&&profilePresence){
    const profileAccount=profilePresence.name;
    const live=profileAccount===me?selfProfile:contacts.find(item=>item.name===profileAccount);
-   $('publicPresence').textContent=presenceText(live?.lastSeen?live:profilePresence);
+   renderProfilePresence(live?{...profilePresence,...live}:{...profilePresence,activity:Date.now()<profileActivityUntil?profilePresence.activity:null});
   }
   if(!deviceKey||deviceAccount!==me)getDevice().catch(()=>{});
   await inbox(data.me,stamp);
@@ -1183,6 +1265,7 @@ security.onsubmit=event=>{
  });
 };
 function resetAccount(){
+ activityEpoch++;activityAnnounced='';
  closeDialogMenu();clearHistoryDialog.close();filter='all';
  resetMessageActions();
  voice?.reset();for(const id of ['editMessage','stickerDialog','stickDialog','gameMenu','profileDialog'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
@@ -1246,6 +1329,7 @@ $('doNotDisturb').onchange=async event=>{
 };
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 function updatePreferences(){
+ showActivitySetting();
  $('previews').checked=previews;
  $('translationLanguage').value=translation;
  $('translationLanguage').disabled=!hasTranslator();

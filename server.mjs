@@ -67,6 +67,17 @@ CREATE TABLE IF NOT EXISTS sticker_packs(id TEXT PRIMARY KEY, owner TEXT, title 
 CREATE TABLE IF NOT EXISTS sticker_pack_items(pack TEXT, sticker INTEGER UNIQUE);
 CREATE TABLE IF NOT EXISTS saved_sticker_packs(account TEXT, pack TEXT, PRIMARY KEY(account,pack));`);
 db.exec(`CREATE TABLE IF NOT EXISTS presence(account TEXT PRIMARY KEY, seen INTEGER NOT NULL DEFAULT 0, dnd INTEGER NOT NULL DEFAULT 0);`);
+const activityNames=new Set(["spotify","youtube-music","roblox","cs2","dota2","valorant","fortnite","minecraft","gta-v","overwatch","rocket-league","apex-legends","terraria","stardew-valley","hades"]);
+const activities=new Map(), activityLifetime=45000;
+function activityFor(viewer,account){
+  const value=activities.get(account);
+  if(!value||value.expires<=Date.now())return null;
+  if(viewer!==account&&blockedBetween(viewer,account))return null;
+  return value.name;
+}
+function clearActivity(account,token){
+  if(activities.get(account)?.token===token)activities.delete(account);
+}
 const presenceFor=account=>db.prepare('SELECT seen AS lastSeen,dnd FROM presence WHERE account=?').get(account)
   ||{lastSeen:0,dnd:0};
 const messageReactions=['❤️','👍','👎','🔥','🥰','👏','😁','🎉','😮','😢','🤔','💯'];
@@ -434,12 +445,14 @@ http.createServer(async(req,res)=>{
       const target=device&&typeof name==='string'&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
         WHERE d.device=? AND s.name=? AND s.expires>?`).get(device,name,Date.now());
       if(!target)fail(404,'Аккаунт не найден на этом устройстве');
+      clearActivity(me,token);
       db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(Date.now()+sessionLifetime,target.token);
       touchPresence.run(name,Date.now());
       res.setHeader('Set-Cookie',[cookie('session',target.token,sessionCookieAge),cookie('device',device,deviceCookieAge)]);
       return reply({name});
     }
     if(post&&p==='/api/logout'){
+      clearActivity(me,token);
       db.prepare('DELETE FROM sessions WHERE token=?').run(token);
       db.prepare('DELETE FROM device_sessions WHERE token=?').run(token);
       const next=device&&db.prepare(`SELECT s.token FROM device_sessions d JOIN sessions s ON s.token=d.token
@@ -609,11 +622,20 @@ http.createServer(async(req,res)=>{
         DO UPDATE SET seen=excluded.seen,dnd=excluded.dnd`).run(me,Date.now(),Number(dnd));
       return reply({});
     }
+    if(post&&p==='/api/desktop-activity'){
+      const {name}=await json(req);
+      if(name===''){clearActivity(me,token);return reply({});}
+      if(!activityNames.has(name))fail(400,'Неизвестная активность');
+      const now=Date.now();
+      for(const [account,entry] of activities)if(entry.expires<=now)activities.delete(account);
+      activities.set(me,{name,token,expires:now+activityLifetime});
+      return reply({});
+    }
     if(!post&&p==='/api/profile'){
       const target=url.searchParams.get('name')||me;
       const person=knows(me,target)&&publicProfile(target);
       if(!person)fail(404,'Профиль не найден');
-      return reply({person:{...person,...presenceFor(target)},...(target===me?{usernameChangeAt:identity(me).changed+renamePeriod}:{})});
+      return reply({person:{...person,...presenceFor(target),activity:activityFor(me,target)},...(target===me?{usernameChangeAt:identity(me).changed+renamePeriod}:{})});
     }
     if(post&&p==='/api/contact'){
       const {username}=await json(req);
@@ -734,6 +756,7 @@ http.createServer(async(req,res)=>{
         LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room LEFT JOIN chat_settings s ON s.owner=gm.name AND s.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
       return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].map(person=>{
+        if(!person.isGroup)person.activity=activityFor(me,person.name);
         const settings=chatSetting(me,person.name);
         if(!settings)return person;
         const {cleared,deleted,muted,archived,unread,folder,blocked}=settings;

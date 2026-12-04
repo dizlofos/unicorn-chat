@@ -50,6 +50,7 @@ func main() {
 		return
 	}
 	defer window.Destroy()
+	_ = installActivityBridge(window)
 	window.Navigate(chatURL)
 	window.Run()
 }

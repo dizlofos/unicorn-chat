@@ -41,7 +41,7 @@
 </dialog>
 <button id="notice" class="toast" type="button" hidden></button>
 <dialog id="profileDialog" aria-labelledby="profileName"><span id="publicAvatar"></span><h2 id="profileName"></h2>
-<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
+<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><p id="publicActivity" class="contact-activity" hidden></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
 <dialog id="topicDialog"><h2>Подчаты · <span id="topicParentTitle"></span></h2>
 <form id="newTopicForm"><label>Название под чата<input name="title" maxlength="60" required></label>
 <p id="topicError" class="settings-status" role="status" hidden></p><button>Добавить подчат</button></form>
@@ -93,6 +93,9 @@
 <section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label></section>
 <section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>
 <section><h3>Устройства</h3><button id="openSessions" type="button" class="alt">Активные сеансы</button></section>
+<section id="desktopActivitySetting" class="settings-options" hidden><h3>Активность на ПК</h3>
+<label><input id="shareDesktopActivity" type="checkbox">Показывать музыку и игры</label>
+<small>Этот статус виден собеседникам, пока открыт Unicorn Chat.</small></section>
 <section class="settings-options"><h3>Уведомления</h3>
 <label><input id="doNotDisturb" type="checkbox">Не беспокоить</label>
 <label><input id="previews" type="checkbox">Показывать текст в уведомлении</label>

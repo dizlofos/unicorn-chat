@@ -311,3 +311,5 @@ button.video-call-leave:hover:not(:disabled) { background:#91263d }
 
 .history-actions { display:flex; flex-wrap:wrap; gap:8px }
 .history-actions .danger { background:#ad314b; color:#fff }
+
+.contact-activity { display:block; color:var(--muted); font-size:.76rem; font-weight:550; overflow-wrap:anywhere }
