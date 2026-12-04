@@ -399,6 +399,23 @@ Object.assign(english,{
  "Камера не запускается. Закройте другие приложения, которые её используют, и попробуйте снова.": "The camera could not start. Close other apps using it and try again."
 });
 
+Object.assign(english, {
+ "Действия с чатом":"Chat actions", "Архив":"Archive", "Открыть в новом окне":"Open in new window",
+ "Вернуть из архива":"Unarchive", "Архивировать":"Archive chat", "Открепить чат":"Unpin chat", "Закрепить чат":"Pin chat",
+ "Включить уведомления":"Unmute notifications", "На 1 час":"For 1 hour", "На 8 часов":"For 8 hours",
+ "На 2 дня":"For 2 days", "Навсегда":"Forever", "Снять отметку «Непрочитанное»":"Clear unread mark",
+ "Пометить непрочитанным":"Mark as unread", "Добавить в папку":"Add to folder", "Новая папка":"New folder",
+ "Название папки":"Folder name", "Убрать из папки":"Remove from folder", "Разблокировать пользователя":"Unblock user",
+ "Заблокировать пользователя":"Block user", "Заблокировать сообщения и личные звонки от этого пользователя?":"Block messages and private calls from this user?",
+ "Очистить историю":"Clear history", "Удалить у себя":"Delete for me", "Удалить у всех":"Delete for everyone",
+ "Только создатель может очистить историю у всех":"Only the creator can clear history for everyone",
+ "Покинуть подчат":"Leave topic", "Покинуть группу":"Leave group", "Покинуть этот чат?":"Leave this chat?",
+ "Удалить подчат":"Delete topic", "Удалить группу":"Delete group", "Удалить этот чат и его подчаты у всех участников?":"Delete this chat and its topics for everyone?",
+ "Удалить чат":"Delete chat", "Удалить этот чат из своего списка и очистить историю у себя?":"Remove this chat and clear your history?",
+ "Диалог недоступен":"Chat unavailable", "Общение с этим пользователем заблокировано":"Communication with this user is blocked",
+ "Удалить группу может только её создатель":"Only the group creator can delete the group"
+});
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 

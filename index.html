@@ -9,7 +9,7 @@
 <section id="workspace" class="workspace" hidden><aside><div class="bar dialogs-bar"><h2>Диалоги</h2><button class="alt" id="newGroup">Новая группа</button></div><form id="userSearch" class="user-search"><input id="contactSearch" type="search" placeholder="@имя_пользователя" aria-label="Поиск по имени пользователя" required><button class="alt">Найти</button></form>
 <div id="searchResult" class="search-result" role="status" hidden></div>
 <nav id="chatFilters" class="chat-filters" aria-label="Фильтр диалогов">
-<button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button>
+<button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button><button type="button" data-filter="archive" aria-pressed="false">Архив</button><span id="chatFolders" hidden></span>
 </nav><div class="contact-list"><button id="stickBot" type="button" class="contact bot-entry"><span class="avatar" aria-hidden="true">✦</span><strong>Stick</strong><small>Стикерпаки</small></button><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
 <div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="manageGroupTopics" class="alt tool" type="button" title="Подчаты" aria-label="Управление подчатами" hidden>☷</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
 <button id="pinnedMessage" type="button" class="alt pinned-message" hidden></button>
@@ -108,7 +108,13 @@
 <small>Выход со всех устройств, кроме этого.</small>
 <h3 class="sessions-subtitle">Активные устройства</h3><div id="sessionList" class="session-list"></div>
 <p id="sessionsStatus" class="settings-status" role="status" hidden></p>
-</dialog><div id="messageMenu" class="message-menu" role="group" aria-label="Действия с сообщением" hidden></div>
+</dialog><dialog id="clearHistoryDialog" aria-labelledby="clearHistoryTitle">
+<h2 id="clearHistoryTitle">Очистить историю</h2>
+<p id="clearHistoryText"></p><div class="history-actions">
+<button id="clearHistorySelf" class="alt" type="button">Удалить у себя</button>
+<button id="clearHistoryEveryone" class="danger" type="button">Удалить у всех</button>
+<button id="cancelClearHistory" class="alt" type="button" autofocus>Отмена</button>
+</div></dialog><div id="dialogMenu" class="dialog-menu" role="menu" aria-label="Действия с чатом" hidden></div><div id="messageMenu" class="message-menu" role="group" aria-label="Действия с сообщением" hidden></div>
 <input id="galleryFiles" class="visually-hidden" type="file" accept="image/*,video/*" multiple>
 <input id="documentFile" class="visually-hidden" type="file">
 <input id="musicFile" class="visually-hidden" type="file" accept="audio/*,.mp3,.m4a,.ogg,.wav,.aac,.flac">

@@ -268,10 +268,33 @@ async function body(req,limit){
   return Buffer.concat(chunks);
 }
 const json=async (req,limit=16000)=>JSON.parse(await body(req,limit));
+db.exec(`CREATE TABLE IF NOT EXISTS chat_settings(owner TEXT,peer TEXT,archived INTEGER NOT NULL DEFAULT 0,
+ muted INTEGER NOT NULL DEFAULT 0,unread INTEGER NOT NULL DEFAULT 0,folder TEXT NOT NULL DEFAULT '',
+ blocked INTEGER NOT NULL DEFAULT 0,cleared INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(owner,peer));`);
+const chatSetting=(owner,peer)=>db.prepare('SELECT * FROM chat_settings WHERE owner=? AND peer=?').get(owner,peer);
+function blockedBetween(a,b){
+  return !!db.prepare('SELECT 1 FROM chat_settings WHERE blocked=1 AND ((owner=? AND peer=?) OR (owner=? AND peer=?))').get(a,b,b,a);
+}
+function requireUnblocked(a,b){
+  if(blockedBetween(a,b))fail(403,'Общение с этим пользователем заблокировано');
+}
+function removeMessages(condition,args){
+  const messages='SELECT id FROM messages WHERE '+condition;
+  for(const [table,column] of [['group_key_sets','message'],['group_key_shares','message'],['message_edits','message'],
+    ['encrypted_attachments','message'],['sticker_messages','message'],['message_reactions','message'],['message_pins','message']])
+    db.prepare(`DELETE FROM ${table} WHERE ${column} IN (${messages})`).run(...args);
+  db.prepare('DELETE FROM messages WHERE '+condition).run(...args);
+}
+function removeRoom(room){
+  removeMessages('recipient=?',[room]);
+  for(const [table,column] of [['chat_reads','peer'],['chat_settings','peer'],['group_members','room']])
+    db.prepare(`DELETE FROM ${table} WHERE ${column}=?`).run(room);
+  db.prepare('DELETE FROM groups_chat WHERE id=?').run(Number(room.slice(1)));
+}
 const isGroup=peer=>typeof peer==='string'&&/^#[1-9]\d{0,14}$/.test(peer);
 const member=(room,name)=>db.prepare('SELECT 1 FROM group_members WHERE room=? AND name=?').get(room,name);
 const roomFor=id=>'#'+id;
-const canRead=(message,me)=>message&&(message.sender===me||message.recipient===me||(isGroup(message.recipient)&&member(message.recipient,me)));
+const canRead=(message,me)=>message&&message.id>(chatSetting(me,message.recipient===me?message.sender:message.recipient)?.cleared||0)&&(message.sender===me||message.recipient===me||(isGroup(message.recipient)&&member(message.recipient,me)));
 function pair(me,peer){
   if(isGroup(peer)){
     if(!member(peer,me))fail(404,'Группа не найдена');
@@ -454,6 +477,7 @@ http.createServer(async(req,res)=>{
         if(id&&(!call||!videoAllowed(call,me)))fail(404,'Звонок завершён');
         if(!call){
           pair(me,chat);
+          if(!isGroup(chat))requireUnblocked(me,chat);
           const group=isGroup(chat);
           call=[...videoCalls.values()].find(entry=>group?entry.group&&entry.chat===chat:
             !entry.group&&entry.people.includes(me)&&entry.people.includes(chat));
@@ -511,6 +535,7 @@ http.createServer(async(req,res)=>{
         if(action==='start'){
           if(typeof peer!=='string'||isGroup(peer))fail(400,'Звонки доступны в личных диалогах');
           pair(me,peer);
+          requireUnblocked(me,peer);
           if(!validEnvelope(signal,82000))fail(400,'Некорректный сигнал звонка');
           if(calls.size>=1000||callFor(me)||callFor(peer))fail(409,'Один из участников уже занят звонком');
           const call={id:randomBytes(16).toString('hex'),caller:me,callee:peer,callerNick:identity(me).nickname,calleeNick:identity(peer).nickname,phase:'ringing',offer:signal,expires:now+60000};
@@ -595,6 +620,7 @@ http.createServer(async(req,res)=>{
       const match=typeof username==='string'&&db.prepare('SELECT account FROM identities WHERE username=?').get(username);
       if(!match||match.account===me)fail(404,'Аккаунт не найден');
       db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)').run(me,match.account);
+      db.prepare('UPDATE chat_settings SET deleted=0 WHERE owner=? AND peer=?').run(me,match.account);
       return reply({person:{...publicProfile(match.account),...presenceFor(match.account)}});
     }
     if(post&&p==='/api/profile'){
@@ -617,6 +643,76 @@ http.createServer(async(req,res)=>{
       }catch(error){db.exec('ROLLBACK');throw error;}
       return reply({person:publicProfile(me),usernameChangeAt:(changed?now:current.changed)+renamePeriod});
     }
+    if(post&&p==='/api/dialog-action'){
+      const {action,peer:target,value}=await json(req);
+      pair(me,target);
+      const group=isGroup(target);
+      const setting=chatSetting(me,target);
+      if(action==='leave'||action==='delete-group'){
+        if(!group)fail(400,'Выберите группу');
+        const room=db.prepare('SELECT owner,parent_room FROM groups_chat WHERE id=?').get(Number(target.slice(1)));
+        if(!room)fail(404,'Группа не найдена');
+        if(action==='delete-group'&&room.owner!==me)fail(403,'Удалить группу может только её создатель');
+        const rooms=[target,...db.prepare('SELECT id FROM groups_chat WHERE parent_room=?').all(target).map(row=>roomFor(row.id))];
+        db.exec('BEGIN');
+        try{
+          for(const current of rooms.reverse()){
+            if(action==='delete-group'){removeRoom(current);continue;}
+            db.prepare('DELETE FROM group_members WHERE room=? AND name=?').run(current,me);
+            db.prepare('DELETE FROM chat_reads WHERE peer=? AND account=?').run(current,me);
+            db.prepare('DELETE FROM chat_settings WHERE peer=? AND owner=?').run(current,me);
+            db.prepare('DELETE FROM group_key_shares WHERE message IN (SELECT id FROM messages WHERE recipient=?) AND recipient IN (SELECT id FROM device_keys WHERE name=?)').run(current,me);
+            const next=db.prepare('SELECT name FROM group_members WHERE room=? ORDER BY rowid LIMIT 1').get(current);
+            if(!next)removeRoom(current);
+            else db.prepare('UPDATE groups_chat SET owner=? WHERE id=? AND owner=?').run(next.name,Number(current.slice(1)),me);
+          }
+          db.exec('COMMIT');
+        }catch(error){db.exec('ROLLBACK');throw error;}
+        return reply({removed:rooms});
+      }
+      if(group&&['block','mute','unread','delete'].includes(action))fail(400,'Действие доступно в личных чатах');
+      const set=(field,next)=>db.prepare(`INSERT INTO chat_settings(owner,peer,${field}) VALUES(?,?,?)
+        ON CONFLICT(owner,peer) DO UPDATE SET ${field}=excluded.${field}`).run(me,target,next);
+      if(action==='archive'||action==='unread'||action==='block'){
+        if(typeof value!=='boolean')fail(400,'Выберите действие');
+        const field={archive:'archived',unread:'unread',block:'blocked'}[action];
+        set(field,Number(value));
+        if(action==='block'&&value){
+          for(const call of videoCalls.values())if(!call.group&&call.people.includes(me)&&call.people.includes(target))videoCalls.delete(call.id);
+          for(const call of calls.values())if([call.caller,call.callee].includes(me)&&[call.caller,call.callee].includes(target))calls.delete(call.id);
+        }
+      }else if(action==='mute'){
+        if(![0,3600,28800,172800,-1].includes(value))fail(400,'Выберите срок');
+        set('muted',value===-1?Number.MAX_SAFE_INTEGER:value?Date.now()+value*1000:0);
+      }else if(action==='folder'){
+        if(typeof value!=='string'||value.trim().length>48||/[\u0000-\u001f]/.test(value))fail(400,'Название папки должно быть не длиннее 48 символов');
+        set('folder',value.trim());
+      }else if(action==='clear-all'){
+        if(group&&!db.prepare('SELECT 1 FROM groups_chat WHERE id=? AND owner=?').get(Number(target.slice(1)),me))
+          fail(403,'Только создатель может очистить историю у всех');
+        db.exec('BEGIN');
+        try{
+          if(group){
+            removeMessages('recipient=?',[target]);
+            db.prepare('UPDATE chat_settings SET unread=0 WHERE peer=?').run(target);
+          }else{
+            removeMessages('(sender=? AND recipient=?) OR (sender=? AND recipient=?)',[me,target,target,me]);
+            db.prepare('UPDATE chat_settings SET unread=0 WHERE (owner=? AND peer=?) OR (owner=? AND peer=?)').run(me,target,target,me);
+            const keep=db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)');
+            if(!chatSetting(me,target)?.deleted)keep.run(me,target);
+            if(!chatSetting(target,me)?.deleted)keep.run(target,me);
+          }
+          db.exec('COMMIT');
+        }catch(error){db.exec('ROLLBACK');throw error;}
+      }else if(action==='clear'||action==='delete'){
+        const {id}=db.prepare('SELECT last AS id FROM message_id_sequence WHERE slot=1').get();
+        db.prepare(`INSERT INTO chat_settings(owner,peer,cleared,deleted,unread) VALUES(?,?,?,?,0)
+          ON CONFLICT(owner,peer) DO UPDATE SET cleared=excluded.cleared,deleted=excluded.deleted,unread=0`)
+          .run(me,target,id,Number(action==='delete'));
+        if(action==='delete')db.prepare('DELETE FROM contacts WHERE owner=? AND target=?').run(me,target);
+      }else fail(400,'Неизвестное действие');
+      return reply({settings:chatSetting(me,target)||setting||null});
+    }
     if(!post&&p==='/api/people'){
       const now=Date.now();
       if(url.searchParams.get('active')!=='0')touchPresence.run(me,now);
@@ -627,17 +723,24 @@ http.createServer(async(req,res)=>{
       )
       SELECT i.account AS name,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(ap.seen,0) AS lastSeen,COALESCE(ap.dnd,0) AS dnd,
         (SELECT MAX(m.id) FROM messages m WHERE (m.sender=i.account AND m.recipient=?) OR (m.sender=? AND m.recipient=i.account)) AS latest,
-        (SELECT COUNT(*) FROM messages m WHERE m.sender=i.account AND m.recipient=? AND m.id>COALESCE(r.cursor,0)) AS unread
+        (SELECT COUNT(*) FROM messages m WHERE m.sender=i.account AND m.recipient=? AND m.id>MAX(COALESCE(r.cursor,0),COALESCE(s.cleared,0))) AS unread
       FROM visible v JOIN identities i ON i.account=v.name LEFT JOIN profiles p ON p.name=i.account
       LEFT JOIN presence ap ON ap.account=i.account
-      LEFT JOIN chat_reads r ON r.account=? AND r.peer=i.account WHERE i.account<>?`).all(me,me,me,me,me,me,me,me);
+      LEFT JOIN chat_reads r ON r.account=? AND r.peer=i.account LEFT JOIN chat_settings s ON s.owner=? AND s.peer=i.account WHERE i.account<>?`).all(me,me,me,me,me,me,me,me,me);
       const rooms=db.prepare(`SELECT gm.room AS name,g.title,g.owner,g.parent_room AS parent,1 AS isGroup,
         (SELECT MAX(m.id) FROM messages m WHERE m.recipient=gm.room) AS latest,
-        (SELECT COUNT(*) FROM messages m WHERE m.recipient=gm.room AND m.sender<>? AND m.id>COALESCE(r.cursor,0)) AS unread
+        (SELECT COUNT(*) FROM messages m WHERE m.recipient=gm.room AND m.sender<>? AND m.id>MAX(COALESCE(r.cursor,0),COALESCE(s.cleared,0))) AS unread
         FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id
-        LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room WHERE gm.name=?`).all(me,me,me);
+        LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room LEFT JOIN chat_settings s ON s.owner=gm.name AND s.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
-      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable,deviceToken:device||null});
+      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].map(person=>{
+        const settings=chatSetting(me,person.name);
+        if(!settings)return person;
+        const {cleared,deleted,muted,archived,unread,folder,blocked}=settings;
+        const latest=person.latest>cleared?person.latest:0;
+        if(deleted&&!latest)return null;
+        return {...person,latest,unread:latest?person.unread:0,archived,manualUnread:unread,muted,folder,blocked,cleared};
+      }).filter(Boolean).sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable,deviceToken:device||null});
     }
     if(!post&&p==='/api/avatar'){
       const target=url.searchParams.get('name');
@@ -686,15 +789,18 @@ http.createServer(async(req,res)=>{
     }
     if(!post&&p==='/api/inbox'){
       const after=url.searchParams.get('after');
-      const inbox=`m.sender<>? AND (m.recipient=? OR m.recipient IN (SELECT room FROM group_members WHERE name=?))`;
-      if(after===null)return reply({cursor:db.prepare('SELECT COALESCE(MAX(m.id),0) AS id FROM messages m WHERE '+inbox).get(me,me,me).id});
+      const inbox=`m.sender<>? AND (m.recipient=? OR m.recipient IN (SELECT room FROM group_members WHERE name=?))
+        AND NOT EXISTS(SELECT 1 FROM chat_settings s WHERE s.owner=?
+          AND s.peer=CASE WHEN substr(m.recipient,1,1)='#' THEN m.recipient ELSE m.sender END
+          AND s.cleared>=m.id)`;
+      if(after===null)return reply({cursor:db.prepare('SELECT COALESCE(MAX(m.id),0) AS id FROM messages m WHERE '+inbox).get(me,me,me,me).id});
       const cursor=Number(after);
       if(!Number.isSafeInteger(cursor)||cursor<0)fail(400,'Некорректный курсор');
       return reply({messages:db.prepare(`SELECT m.id,m.sender,m.recipient,(SELECT nickname FROM identities WHERE account=m.sender) AS senderNick,
         CASE WHEN m.body LIKE 'uc2:%' THEN m.body ELSE substr(m.body,1,120) END AS body,m.filename,
         (SELECT kind FROM encrypted_attachments WHERE message=m.id) AS encryptedAttachment,
         EXISTS(SELECT 1 FROM sticker_messages WHERE message=m.id) AS sticker
-        FROM messages m WHERE ${inbox} AND m.id>? ORDER BY m.id LIMIT 30`).all(me,me,me,cursor)});
+        FROM messages m WHERE ${inbox} AND m.id>? ORDER BY m.id LIMIT 30`).all(me,me,me,me,cursor)});
     }
     if(!post&&p==='/api/packs'){
       const packs=db.prepare(`SELECT p.id,p.title,p.owner=? AS own FROM sticker_packs p WHERE p.owner=?
@@ -757,7 +863,7 @@ http.createServer(async(req,res)=>{
     if(!post&&p==='/api/sticker-image'){
       const id=Number(url.searchParams.get('id'));
       const image=url.searchParams.has('message')
-        ?db.prepare(`SELECT m.file AS image, s.mime,m.sender,m.recipient FROM messages m JOIN sticker_messages s ON s.message=m.id
+        ?db.prepare(`SELECT m.id,m.file AS image, s.mime,m.sender,m.recipient FROM messages m JOIN sticker_messages s ON s.message=m.id
           WHERE m.id=?`).get(id)
         :db.prepare(`SELECT s.image,s.mime FROM stickers s LEFT JOIN sticker_pack_items i ON i.sticker=s.id
           WHERE s.id=? AND (s.owner=? OR EXISTS(SELECT 1 FROM saved_sticker_packs p WHERE p.pack=i.pack AND p.account=?))`).get(id,me,me);
@@ -765,20 +871,20 @@ http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':image.mime});return res.end(image.image);
     }
     if(!post&&p.startsWith('/api/encrypted-file/')){
-      const file=db.prepare(`SELECT m.file,m.sender,m.recipient FROM messages m
+      const file=db.prepare(`SELECT m.id,m.file,m.sender,m.recipient FROM messages m
         JOIN encrypted_attachments e ON e.message=m.id WHERE m.id=?`).get(Number(p.split('/').pop()));
       if(!canRead(file,me))fail(404,'Файл не найден');
       res.writeHead(200,{'Content-Type':'application/octet-stream'});return res.end(file.file);
     }
     if(!post&&p.startsWith('/api/file/')){
-      const file=db.prepare('SELECT filename,file,sender,recipient FROM messages WHERE id=? AND filename IS NOT NULL').get(Number(p.split('/').pop()));
+      const file=db.prepare('SELECT id,filename,file,sender,recipient FROM messages WHERE id=? AND filename IS NOT NULL').get(Number(p.split('/').pop()));
       if(!canRead(file,me))fail(404,'Файл не найден');
       res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(file.filename)});
       return res.end(file.file);
     }
     if(!post&&p==='/api/message-link'){
       const id=Number(url.searchParams.get('id'));
-      const message=Number.isSafeInteger(id)&&id>0&&db.prepare('SELECT sender,recipient FROM messages WHERE id=?').get(id);
+      const message=Number.isSafeInteger(id)&&id>0&&db.prepare('SELECT id,sender,recipient FROM messages WHERE id=?').get(id);
       if(!canRead(message,me))fail(404,'Сообщение недоступно');
       return reply({peer:isGroup(message.recipient)||message.sender===me?message.recipient:message.sender});
     }
@@ -788,6 +894,8 @@ http.createServer(async(req,res)=>{
     const chatKey=JSON.stringify(group?[peer]:[me,peer].sort());
     const inChat=group?'recipient=?':'((sender=? AND recipient=?) OR (sender=? AND recipient=?))';
     const chatArgs=group?[peer]:[me,peer,peer,me];
+    const cutoff=chatSetting(me,peer)?.cleared||0;
+    if(post&&!group&&['/api/send','/api/upload','/api/game','/api/react-message'].includes(p))requireUnblocked(me,peer);
     if(post&&(p==='/api/react-message'||p==='/api/pin-message')){
       const {id,emoji,pinned}=await json(req);
       if(!Number.isSafeInteger(id)||id<1)fail(400,'Некорректное сообщение');
@@ -891,13 +999,13 @@ http.createServer(async(req,res)=>{
       const order=' ORDER BY id DESC LIMIT 100';
       const before=Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER;
       const selection=" AND id<? AND (filename IS NOT NULL OR EXISTS(SELECT 1 FROM encrypted_attachments e WHERE e.message=messages.id AND e.kind<>'sticker')) ORDER BY id DESC LIMIT 25";
-      const messages=media?db.prepare(fields+inChat+selection).all(...chatArgs,before)
-        :db.prepare(fields+inChat+order).all(...chatArgs).reverse();
+      const messages=media?db.prepare(fields+inChat+' AND id>?'+selection).all(...chatArgs,cutoff,before)
+        :db.prepare(fields+inChat+' AND id>?'+order).all(...chatArgs,cutoff).reverse();
       const latest=messages.at(-1)?.id||0;
       const focus=Number(url.searchParams.get('message'));
       const pinned=db.prepare('SELECT message FROM message_pins WHERE chat=?').get(chatKey)?.message||null;
       for(const id of (media?[]:new Set([focus,pinned]))){
-        if(!Number.isSafeInteger(id)||id<1||messages.some(message=>message.id===id))continue;
+        if(!Number.isSafeInteger(id)||id<=cutoff||messages.some(message=>message.id===id))continue;
         const older=db.prepare(fields+'id=? AND '+inChat).get(id,...chatArgs);
         if(older)messages.push(older);
       }
