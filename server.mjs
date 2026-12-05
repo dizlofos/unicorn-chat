@@ -266,6 +266,7 @@ const publicFiles=new Map([
   ['/media.js', ['media.js','text/javascript; charset=utf-8']],
   ['/chat.css', ['chat.css','text/css; charset=utf-8']],
   ['/extras.js', ['extras.js','text/javascript; charset=utf-8']],
+  ['/downloads/UnicornChat.exe', ['downloads/UnicornChat.exe','application/octet-stream']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
 ].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
 function validEnvelope(value,limit){
@@ -322,6 +323,7 @@ http.createServer(async(req,res)=>{
   try{
     if((req.method==='GET'||req.method==='HEAD')&&publicFiles.has(p)){
       const asset=publicFiles.get(p);
+      if(p==='/downloads/UnicornChat.exe')res.setHeader('Content-Disposition','attachment; filename=UnicornChat.exe');
       res.writeHead(200,{'Content-Type':asset.type,'Content-Length':asset.content.length});
       return res.end(req.method==='HEAD'?undefined:asset.content);
     }
@@ -1081,7 +1083,7 @@ http.createServer(async(req,res)=>{
       touchPresence.run(me,Date.now());
       const kind=url.searchParams.get('kind');
       if(!['file','sticker','voice','circle','image','music','pdf','video'].includes(kind))fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
-      const file=await body(req,kind==='sticker'?1024*1024:kind==='voice'?7*1024*1024:16*1024*1024);
+      const file=await body(req,kind==='sticker'?1024*1024:kind==='voice'?7*1024*1024:['image','video'].includes(kind)?48*1024*1024:16*1024*1024);
       const encoded=file.toString('utf8');
       if(!validEnvelope(encoded,file.length))fail(400,'Некорректное зашифрованное вложение');
       const ids=group?envelopeKeys(encoded):null;

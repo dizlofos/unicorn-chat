@@ -55,13 +55,23 @@ function renderProfilePresence(person){
  $('publicActivity').hidden=!activity;
 }
 const shareActivity=$('shareDesktopActivity');
-const nativeActivityAvailable=typeof window.unicornReadActivity==='function';
+const onWindows=/^Win/i.test(navigator.userAgentData?.platform||navigator.platform||'');
+const nativeActivityAvailable=()=>typeof window.unicornReadActivity==='function';
 const activityPreference=account=>'unicorn-activity:'+account;
-let activityPending=false, activityEpoch=0, activityAnnounced='', activityUpload=Promise.resolve();
+let activityPending=false, activityEpoch=0, activityAnnounced='', activityUpload=Promise.resolve(), lastDetectedActivity=null;
 function showActivitySetting(){
- $('desktopActivitySetting').hidden=!nativeActivityAvailable;
+ const native=nativeActivityAvailable();
+ $('desktopActivitySetting').hidden=!native&&!onWindows;
+ $('desktopActivityDownload').hidden=native;
+ shareActivity.disabled=!native;
  shareActivity.checked=!!me&&localStorage.getItem(activityPreference(me))==='1';
+ $('desktopActivityStatus').textContent=!native?t('Откройте чат в актуальном приложении Unicorn Chat для Windows.'):
+  !shareActivity.checked?'':lastDetectedActivity===null?t('Определяем активность…'):
+  activityText({activity:lastDetectedActivity})||t('Поддерживаемая музыка или игра сейчас не обнаружена.');
 }
+window.addEventListener('unicorn-desktop-ready',()=>{
+ showActivitySetting();desktopActivityTick();
+});
 function uploadActivity(account,name){
  const task=activityUpload.then(()=>{
   if(me===account)return api('desktop-activity',{name});
@@ -71,7 +81,7 @@ function uploadActivity(account,name){
 }
 async function desktopActivityTick(){
  const account=me, epoch=activityEpoch;
- if(!nativeActivityAvailable||!account||activityPending||localStorage.getItem(activityPreference(account))!=='1')return;
+ if(!nativeActivityAvailable()||!account||activityPending||localStorage.getItem(activityPreference(account))!=='1')return;
  activityPending=true;
  try{
   let result=await window.unicornReadActivity();
@@ -80,20 +90,26 @@ async function desktopActivityTick(){
    if(me!==account||epoch!==activityEpoch)return;
    result=await window.unicornReadActivity();
   }
-  if(result===null)return;
+  if(result===null){
+   if(me===account&&epoch===activityEpoch)$('desktopActivityStatus').textContent=t('Ожидаем ответ приложения Windows…');
+   return;
+  }
   if(me!==account||epoch!==activityEpoch)return;
   const name=Object.hasOwn(activityLabels,result)?result:'';
+  lastDetectedActivity=name;showActivitySetting();
   if(name||activityAnnounced===account){
    await uploadActivity(account,name);
    if(me===account&&epoch===activityEpoch)activityAnnounced=name?account:'';
   }
- }catch{}finally{activityPending=false;}
+ }catch{
+  if(me===account&&epoch===activityEpoch)$('desktopActivityStatus').textContent=t('Не удалось обновить активность. Повторим автоматически.');
+ }finally{activityPending=false;}
 }
 shareActivity.onchange=async()=>{
  if(!me)return;
  const account=me;
  localStorage.setItem(activityPreference(account),shareActivity.checked?'1':'0');
- activityEpoch++;
+ activityEpoch++;lastDetectedActivity=null;showActivitySetting();
  if(shareActivity.checked){desktopActivityTick();return;}
  try{
   await uploadActivity(account,'');
@@ -208,8 +224,12 @@ async function api(path, data){
  try{deviceToken=localStorage.getItem('unicorn-device-token');}catch{}
  if(deviceToken&&/^[a-f0-9]{64}$/.test(deviceToken))opts.headers['X-Unicorn-Device']=deviceToken;
  const response=await fetch('/api/'+path,{...opts,credentials:'same-origin',cache:'no-store'});
- const result=await response.json();
- if(!response.ok)throw Object.assign(new Error(t(result.error)),{status:response.status,secondFactor:result.secondFactor,sessionRequired:result.sessionRequired===true});
+ const result=await response.json().catch(()=>null);
+ if(!response.ok){
+  const fallback=response.status===413?'Сервер отклонил файл из-за размера.':`Ошибка сервера (HTTP ${response.status})`;
+  throw Object.assign(new Error(t(result?.error||fallback)),{status:response.status,secondFactor:result?.secondFactor,sessionRequired:result?.sessionRequired===true});
+ }
+ if(!result)throw new Error(t('Сервер вернул неожиданный ответ'));
  try{
   if(typeof result.deviceToken==='string'&&/^[a-f0-9]{64}$/.test(result.deviceToken)&&result.deviceToken!==deviceToken)
    localStorage.setItem('unicorn-device-token',result.deviceToken);
@@ -1073,6 +1093,7 @@ $('compose').onsubmit=event=>{
 };
 const attachmentMenu=$('attachmentMenu'),galleryPreview=$('galleryPreview');
 let galleryFiles=[],gallerySelected=new Set(),galleryURLs=new Map(),galleryTarget='',galleryAccount='';
+let attachmentDestination=null, gallerySending=false;
 function closeAttachmentMenu(){attachmentMenu.hidden=true;$('attachButton').setAttribute('aria-expanded','false');}
 function positionAttachmentMenu(){
  const rect=$('attachButton').getBoundingClientRect();
@@ -1089,7 +1110,12 @@ attachmentMenu.onclick=event=>{
  const option=event.target.closest('button[data-attachment]');
  if(!option)return;
  closeAttachmentMenu();
- if(option.dataset.attachment==='gallery')$('galleryFiles').click();
+ if(['photo','video'].includes(option.dataset.attachment)){
+  attachmentDestination={account:me,target:peer};
+  const input=$(option.dataset.attachment==='photo'?'galleryPhotoFile':'galleryVideoFile');
+  input.value='';
+  input.click();
+ }
  if(option.dataset.attachment==='document')$('documentFile').click();
  if(option.dataset.attachment==='music')$('musicFile').click();
  if(option.dataset.attachment==='media')$('openMedia').click();
@@ -1108,7 +1134,8 @@ function renderGallery(){
  $('galleryGrid').replaceChildren(...galleryFiles.map((file,index)=>{
   const tile=document.createElement('div');tile.className='gallery-tile';
   tile.classList.toggle('selected',gallerySelected.has(index));
-  const preview=document.createElement(file.type.startsWith('video/')?'video':file.type.startsWith('image/')?'img':'span');
+  const kind=unicornMediaKind(file);
+  const preview=document.createElement(kind==='video'?'video':kind==='image'?'img':'span');
   if(preview.tagName==='IMG')preview.alt=file.name;
   if(preview.tagName==='VIDEO'){preview.muted=true;preview.playsInline=true;preview.preload='metadata';}
   if(preview.tagName==='SPAN')preview.textContent='▤';
@@ -1118,22 +1145,36 @@ function renderGallery(){
   const marker=document.createElement('button');marker.type='button';marker.className='gallery-select';
   marker.setAttribute('aria-label',gallerySelected.has(index)?'Снять выбор':'Выбрать');
   marker.textContent=gallerySelected.has(index)?'✓':'';
-  marker.onclick=()=>{gallerySelected.has(index)?gallerySelected.delete(index):gallerySelected.add(index);renderGallery();};
+  marker.onclick=()=>{if(gallerySending)return;gallerySelected.has(index)?gallerySelected.delete(index):gallerySelected.add(index);renderGallery();};
   const label=document.createElement('span');label.className='gallery-filename';label.textContent=file.name;
   const remove=document.createElement('button');remove.type='button';remove.className='gallery-remove alt';remove.textContent='×';remove.setAttribute('aria-label','Убрать файл');
-  remove.onclick=()=>{const old=galleryURLs.get(file);if(old)URL.revokeObjectURL(old);galleryURLs.delete(file);galleryFiles.splice(index,1);gallerySelected=new Set([...gallerySelected].filter(selected=>selected!==index).map(selected=>selected>index?selected-1:selected));renderGallery();};
-  tile.onclick=event=>{if(event.target.closest('button'))return;gallerySelected.has(index)?gallerySelected.delete(index):gallerySelected.add(index);renderGallery();};
+  remove.onclick=()=>{if(gallerySending)return;const old=galleryURLs.get(file);if(old)URL.revokeObjectURL(old);galleryURLs.delete(file);galleryFiles.splice(index,1);gallerySelected=new Set([...gallerySelected].filter(selected=>selected!==index).map(selected=>selected>index?selected-1:selected));renderGallery();};
+  tile.onclick=event=>{if(gallerySending||event.target.closest('button'))return;gallerySelected.has(index)?gallerySelected.delete(index):gallerySelected.add(index);renderGallery();};
   tile.append(preview,marker,remove,label);return tile;
  }));
  $('sendGallery').disabled=!gallerySelected.size;
 }
-$('galleryFiles').onchange=event=>{
- const files=[...event.currentTarget.files];event.currentTarget.value='';
- const valid=files.filter(file=>file.size<=8*1024*1024);
- if(valid.length!==files.length)status(t('Максимальный размер файла — 8 МБ'));
- if(!valid.length)return;
- if(!galleryPreview.open){clearGallery();galleryTarget=peer;galleryAccount=me;galleryPreview.showModal();}
- for(const file of valid){gallerySelected.add(galleryFiles.length);galleryFiles.push(file);}
+function galleryMessage(message=''){
+ $('galleryStatus').textContent=message;
+ $('galleryStatus').hidden=!message;
+}
+for(const input of [$('galleryPhotoFile'),$('galleryVideoFile')])input.onchange=()=>{
+ const file=input.files?.[0];
+ const destination=attachmentDestination;
+ attachmentDestination=null;
+ if(!file||!destination||destination.account!==me||destination.target!==peer)return;
+ if(!galleryPreview.open){
+  clearGallery();
+  galleryTarget=destination.target;galleryAccount=destination.account;
+  galleryPreview.showModal();
+ }
+ if(file.size>24*1024*1024){
+  galleryMessage(t('Фото и видео можно отправлять размером до 24 МБ.'));
+ }else if(!file.size){
+  galleryMessage(t('Не удалось прочитать файл. Сохраните его на телефоне и выберите снова.'));
+ }else{
+  galleryFiles.push(file);gallerySelected.add(galleryFiles.length-1);galleryMessage();
+ }
  renderGallery();
 };
 function openSingleFile(input){
@@ -1147,20 +1188,25 @@ function openSingleFile(input){
 openSingleFile($('documentFile'));openSingleFile($('musicFile'));
 $('sendGallery').onclick=async()=>{
  if(!gallerySelected.size||$('sendGallery').disabled)return;
- const queue=[...gallerySelected].map(index=>galleryFiles[index]).filter(Boolean);
+ const queue=[...gallerySelected].filter(index=>galleryFiles[index]);
  const target=galleryTarget,account=galleryAccount;
+ gallerySending=true;
  $('sendGallery').disabled=$('closeGallery').disabled=true;
  $('galleryStatus').hidden=true;
  try{
-  for(const file of queue){
+  for(const index of queue){
    if(account!==me||target!==peer)throw new Error(t('Аккаунт изменился'));
+   const file=galleryFiles[index];
+   galleryMessage(t('Отправляем файл…'));
    await sendAttachment(file,unicornMediaKind(file),target,account);
+   gallerySelected.delete(index);
   }
   galleryPreview.close();refresh();
- }catch(error){$('galleryStatus').textContent=error.message;$('galleryStatus').hidden=false;}
- finally{$('sendGallery').disabled=false;$('closeGallery').disabled=false;}
+ }catch(error){galleryMessage(error.message);renderGallery();}
+ finally{gallerySending=false;$('closeGallery').disabled=false;}
 };
 $('closeGallery').onclick=()=>galleryPreview.close();
+galleryPreview.oncancel=event=>{if($('closeGallery').disabled)event.preventDefault();};
 galleryPreview.onclose=clearGallery;
 
 const dialog=$('settingsDialog'), security=$('security');
@@ -1265,7 +1311,7 @@ security.onsubmit=event=>{
  });
 };
 function resetAccount(){
- activityEpoch++;activityAnnounced='';
+ activityEpoch++;activityAnnounced='';lastDetectedActivity=null;
  closeDialogMenu();clearHistoryDialog.close();filter='all';
  resetMessageActions();
  voice?.reset();for(const id of ['editMessage','stickerDialog','stickDialog','gameMenu','profileDialog'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;

@@ -2,9 +2,9 @@
 
 window.unicornMediaKind=file=>{
  const type=file.type.split(';')[0], name=file.name.toLowerCase();
- if(type.startsWith('image/')||/\.(jpe?g|png|gif|webp|avif)$/.test(name))return 'image';
+ if(type.startsWith('image/')||/\.(jpe?g|png|gif|webp|avif|heic|heif)$/.test(name))return 'image';
  if(type.startsWith('audio/')||/\.(mp3|wav|m4a|ogg|aac|flac)$/.test(name))return 'music';
- if(type.startsWith('video/')||/\.(mp4|webm|mov)$/.test(name))return 'video';
+ if(type.startsWith('video/')||/\.(mp4|webm|mov|m4v|3gp)$/.test(name))return 'video';
  if(type==='application/pdf'||name.endsWith('.pdf'))return 'pdf';
  return 'file';
 };

@@ -95,6 +95,8 @@
 <section><h3>Устройства</h3><button id="openSessions" type="button" class="alt">Активные сеансы</button></section>
 <section id="desktopActivitySetting" class="settings-options" hidden><h3>Активность на ПК</h3>
 <label><input id="shareDesktopActivity" type="checkbox">Показывать музыку и игры</label>
+<small id="desktopActivityStatus" role="status"></small>
+<a id="desktopActivityDownload" href="/downloads/UnicornChat.exe" download hidden>Скачать актуальную версию для Windows</a>
 <small>Этот статус виден собеседникам, пока открыт Unicorn Chat.</small></section>
 <section class="settings-options"><h3>Уведомления</h3>
 <label><input id="doNotDisturb" type="checkbox">Не беспокоить</label>
@@ -118,11 +120,13 @@
 <button id="clearHistoryEveryone" class="danger" type="button">Удалить у всех</button>
 <button id="cancelClearHistory" class="alt" type="button" autofocus>Отмена</button>
 </div></dialog><div id="dialogMenu" class="dialog-menu" role="menu" aria-label="Действия с чатом" hidden></div><div id="messageMenu" class="message-menu" role="group" aria-label="Действия с сообщением" hidden></div>
-<input id="galleryFiles" class="visually-hidden" type="file" accept="image/*,video/*" multiple>
+<input id="galleryPhotoFile" class="visually-hidden" type="file" accept="image/*">
+<input id="galleryVideoFile" class="visually-hidden" type="file" accept="video/*">
 <input id="documentFile" class="visually-hidden" type="file">
 <input id="musicFile" class="visually-hidden" type="file" accept="audio/*,.mp3,.m4a,.ogg,.wav,.aac,.flac">
 <div id="attachmentMenu" class="attachment-menu" role="menu" aria-label="Вложения" hidden>
-<button type="button" role="menuitem" data-attachment="gallery"><span aria-hidden="true">▧</span>Фото или видео</button>
+<button type="button" role="menuitem" data-attachment="photo"><span aria-hidden="true">▧</span>Фото</button>
+<button type="button" role="menuitem" data-attachment="video"><span aria-hidden="true">▷</span>Видео</button>
 <button type="button" role="menuitem" data-attachment="document"><span aria-hidden="true">▤</span>Документ</button>
 <button type="button" role="menuitem" data-attachment="music"><span aria-hidden="true">♫</span>Музыка</button>
 <button type="button" role="menuitem" data-attachment="media"><span aria-hidden="true">▣</span>Медиа в чате</button>

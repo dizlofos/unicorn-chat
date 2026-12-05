@@ -104,7 +104,10 @@ window.secureChat=(()=>{
  async function decrypt(...args){return decode.decode(await decryptBytes(...args));}
  async function packFile(file,metadata={}){
   const header=encode.encode(JSON.stringify({name:file.name,type:file.type,forwarded:metadata.forwarded,duration:metadata.duration})+'\n');
-  const data=new Uint8Array(await file.arrayBuffer()), packed=new Uint8Array(header.length+data.length);
+  let data;
+  try{data=new Uint8Array(await file.arrayBuffer());}
+  catch{throw new Error(t('Не удалось прочитать файл. Сохраните его на телефоне и выберите снова.'));}
+  const packed=new Uint8Array(header.length+data.length);
   packed.set(header);packed.set(data,header.length);return packed;
  }
  async function unpackFile(...args){
@@ -112,7 +115,7 @@ window.secureChat=(()=>{
   if(split<0||split>4096)throw new Error(t('Вложение повреждено'));
   const {name,type,forwarded,duration}=JSON.parse(decode.decode(data.subarray(0,split)));
   const baseType=typeof type==='string'?type.split(';')[0]:'';
-  const safeType=['image/jpeg','image/webp','image/png','audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/aac','audio/flac','audio/x-m4a','video/webm','video/mp4','video/quicktime','image/gif','image/avif','application/pdf'].includes(baseType)
+  const safeType=['image/jpeg','image/webp','image/png','audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','audio/aac','audio/flac','audio/x-m4a','video/webm','video/mp4','video/quicktime','image/gif','image/avif','image/heic','image/heif','video/3gpp','video/x-m4v','application/pdf'].includes(baseType)
    ?baseType:'application/octet-stream';
   const file=new File([data.subarray(split+1)],typeof name==='string'&&name?name:'UnicornChat',{type:safeType});
   return Object.assign(file,{forwarded:typeof forwarded==='string'?forwarded.slice(0,60):null,

@@ -56,11 +56,20 @@ func installActivityBridge(window webview.WebView) error {
 		return err
 	}
 	window.Init(`(() => {
-  const request = window.unicornActivityNative;
-  delete window.unicornActivityNative;
   if (window !== window.top || location.origin !== new URL("` + chatURL + `").origin) return;
-  window.unicornReadActivity = () => request("` + token + `");
+  const rpc = window._rpc ??= {nextSeq: 1};
+  window.unicornReadActivity = () => new Promise((resolve,reject) => {
+   const id=rpc.nextSeq++;
+   const timeout=setTimeout(()=>{delete rpc[id];reject(new Error('Desktop activity timed out'));},5000);
+   rpc[id]={
+    resolve(value){clearTimeout(timeout);resolve(value);},
+    reject(error){clearTimeout(timeout);reject(error);}
+   };
+   window.chrome.webview.postMessage(JSON.stringify({id,method:'unicornActivityNative',params:["` + token + `"]}));
+  });
+  window.dispatchEvent(new Event('unicorn-desktop-ready'));
  })();`)
+
 	return nil
 }
 
