@@ -185,8 +185,8 @@ async function sendAttachment(file,kind,target,account,metadata={}){
  if(me!==account)throw new Error(t('Аккаунт изменился'));
  await api(route('upload',target)+'&kind='+kind,new File([envelope],'attachment.enc'));
 }
-async function openAttachment(message,account,target){
- const response=await fetch('/api/encrypted-file/'+message.id);
+async function openAttachment(message,account,target,signal){
+ const response=await fetch('/api/encrypted-file/'+message.id,{signal});
  if(!response.ok)throw new Error(t('Вложение недоступно'));
  const body=await response.text();
  if(account!==me)throw new Error(t('Аккаунт изменился'));
@@ -812,6 +812,7 @@ function render(data){
  renderMessageToolbar(data);
  const present=new Set(data.messages.map(message=>message.id));
  clearVoicePlayers(present);
+ media.retainPreviews(data.messages);
  for(const id of selection)if(!present.has(id))selection.delete(id);
  syncSelection();
  let lastDay='';
@@ -832,8 +833,10 @@ function render(data){
   if(message.encryptedAttachment){
    if(message.encryptedAttachment==='voice'||message.encryptedAttachment==='music'){
     bubble.append(voicePlayer(message,account,target));
-   }else if(['image','video','circle','pdf'].includes(message.encryptedAttachment)){
-    const labels={image:t('Открыть изображение'),video:t('Открыть видео'),circle:t('▶ Видеокружок'),pdf:t('Открыть PDF')};
+   }else if(['image','video'].includes(message.encryptedAttachment)){
+    bubble.append(media.inline(message,account,target));
+   }else if(['circle','pdf'].includes(message.encryptedAttachment)){
+    const labels={circle:t('▶ Видеокружок'),pdf:t('Открыть PDF')};
     const button=actionButton(labels[message.encryptedAttachment],()=>media.show(message));
     button.className=message.encryptedAttachment==='circle'?'alt circle-video':'alt media-inline';
     bubble.append(button);
@@ -873,7 +876,10 @@ function render(data){
     })
     .catch(()=>content.textContent=target.startsWith('#')?t('Ожидаем ключ от участника группы'):t('Недоступно на этом устройстве'));
   }else if(message.filename){
-   const link=document.createElement('a');link.href='/api/file/'+message.id;link.textContent='📎 '+message.filename;bubble.append(link);
+   if(['image','video'].includes(unicornMediaKind({name:message.filename})))bubble.append(media.inline(message,account,target));
+   else{
+    const link=document.createElement('a');link.href='/api/file/'+message.id;link.textContent='📎 '+message.filename;bubble.append(link);
+   }
   }else{
    bubble.append(document.createTextNode(message.body));
    if(message.sender!==me)translatedLine(bubble,message.body,message.id);
@@ -1696,7 +1702,7 @@ voiceNotes=createVoiceNotes({
  send:async(file,target,account,metadata,kind)=>{await sendAttachment(file,kind,target,account,metadata);refresh();},
  onChange:()=>voice?.updateButton(),
 });
-media=createUnicornMedia({identity:()=>({account:me,peer}),api,route,getDevice,openAttachment,downloadFile,status});
+media=createUnicornMedia({identity:()=>({account:me,peer}),api,route,getDevice,openAttachment,downloadFile,attachmentAuthor,status});
 voiceNotes?.update();
 refresh();
 setInterval(refresh,1500);

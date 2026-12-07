@@ -420,6 +420,8 @@ Object.assign(english,{"Активность на ПК":"Desktop activity","По
 
 Object.assign(english,{"Фото":"Photo","Скачать актуальную версию для Windows":"Download the latest Windows app","Откройте чат в актуальном приложении Unicorn Chat для Windows.":"Open the chat in the latest Unicorn Chat app for Windows.","Определяем активность…":"Detecting activity…","Ожидаем ответ приложения Windows…":"Waiting for the Windows app…","Поддерживаемая музыка или игра сейчас не обнаружена.":"No supported music or game is active.","Не удалось обновить активность. Повторим автоматически.":"Could not update activity. Retrying automatically.","Фото и видео можно отправлять размером до 24 МБ.":"Photos and videos can be up to 24 MB.","Не удалось прочитать файл. Сохраните его на телефоне и выберите снова.":"Could not read the file. Save it on your phone and select it again.","Отправляем файл…":"Sending file…","Сервер отклонил файл из-за размера.":"The server rejected the file because of its size.","Сервер вернул неожиданный ответ":"Unexpected response from the server"});
 
+Object.assign(english,{"Предпросмотр недоступен":"Preview unavailable"});
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 
