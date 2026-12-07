@@ -56,9 +56,25 @@
 <dialog id="editMessage"><form id="editMessageForm"><h2>Редактировать сообщение</h2><textarea name="text" rows="4" maxlength="3000" aria-label="Текст сообщения" required></textarea>
 <p id="editError" role="status" hidden></p><button>Сохранить</button> <button id="cancelEdit" class="alt" type="button">Отмена</button></form></dialog>
 <dialog id="stickerDialog" aria-labelledby="stickerDialogTitle"><h2 id="stickerDialogTitle">Смайлики и стикеры</h2><div class="chat-filters"><button id="selectEmoji" class="alt" type="button" aria-pressed="true" autofocus>Смайлики</button><button id="selectStickers" class="alt" type="button" aria-pressed="false">Стикеры</button></div>
-<div id="emojiGrid" class="emoji-grid"></div><section id="stickerPane" hidden><label>Стикерпак <select id="sendPack"></select></label>
+<div id="emojiGrid" class="emoji-grid"></div><section id="stickerPane" hidden><label>Стикерпак <select id="sendPack"></select></label><button id="previewSendPack" type="button" class="alt" hidden>Открыть пак</button>
 <p id="stickerStatus" class="settings-status" role="status" hidden></p><div id="stickers" class="stickers"></div></section><button id="closeStickers" class="alt" type="button">Закрыть</button></dialog>
+<dialog id="packPreview" class="pack-preview" aria-labelledby="packPreviewTitle">
+ <header><h2 id="packPreviewTitle">Стикерпак</h2><button id="closePackPreview" type="button" class="alt" aria-label="Закрыть">×</button></header>
+ <p id="packPreviewStatus" role="status" hidden></p>
+ <div id="packPreviewGrid" class="pack-preview-grid"></div>
+ <footer><button id="packPreviewAction" type="button" hidden>Сохранить пак</button></footer>
+</dialog>
 <dialog id="stickDialog"><h2>Stick</h2>
+<details class="sticker-import"><summary>Импорт из Telegram</summary>
+<form id="importStickerFiles"><label>Название пака<input name="title" maxlength="48" required></label>
+<label>Файлы стикеров<input name="files" type="file" accept="image/png,image/jpeg,image/webp,.webp,.png,.jpg,.jpeg" multiple required></label>
+<small>Выберите сохранённые PNG, JPEG или WebP. До 120 файлов, до 512 КБ каждый.</small>
+<button type="submit">Импортировать файлы</button></form>
+<form id="importStickerLink"><label>Ссылка на пак Telegram<input name="link" autocomplete="off" placeholder="https://t.me/addstickers/…" maxlength="150" required></label>
+<button type="submit">Импортировать по ссылке</button>
+<small id="telegramImportHelp" hidden>Для ссылок нужен бот Telegram. Пока можно импортировать файлы выше.</small></form>
+</details>
+<div id="managePackCards" class="pack-cards" hidden></div>
 <form id="newPackForm"><label>Название нового пака<input name="title" maxlength="48" required></label><button>Создать пак</button></form>
 <form id="savePackForm"><label>Код чужого пака<input name="code" maxlength="38" required></label><button class="alt">Сохранить пак</button></form>
 <p id="stickStatus" class="settings-status" role="status" hidden></p>
@@ -93,6 +109,12 @@
 <section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label></section>
 <section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>
 <section><h3>Устройства</h3><button id="openSessions" type="button" class="alt">Активные сеансы</button></section>
+<section id="mobileActivitySetting" class="settings-options" hidden><h3>Активность на телефоне</h3>
+<form id="mobileActivityForm"><label for="mobileActivityChoice">Показывать собеседникам</label>
+<select id="mobileActivityChoice"><option value="">Не показывать</option></select>
+<button type="submit">Применить</button></form>
+<small>Выберите занятие вручную. Статус снимается через час.</small>
+<p id="mobileActivityStatus" role="status" hidden></p></section>
 <section id="desktopActivitySetting" class="settings-options" hidden><h3>Активность на ПК</h3>
 <label><input id="shareDesktopActivity" type="checkbox">Показывать музыку и игры</label>
 <small id="desktopActivityStatus" role="status"></small>

@@ -1,5 +1,6 @@
 import {games as gameKinds,initial as initialGame,move as gameMove,present as presentGame} from './mini-games.mjs';
 import http from 'node:http';
+import {telegramImportAvailable,telegramPackName,telegramStickers,stickerImportLimit,stickerImportBytes,stickerFileLimit} from './telegram-stickers.mjs';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomInt,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
@@ -68,15 +69,16 @@ CREATE TABLE IF NOT EXISTS sticker_pack_items(pack TEXT, sticker INTEGER UNIQUE)
 CREATE TABLE IF NOT EXISTS saved_sticker_packs(account TEXT, pack TEXT, PRIMARY KEY(account,pack));`);
 db.exec(`CREATE TABLE IF NOT EXISTS presence(account TEXT PRIMARY KEY, seen INTEGER NOT NULL DEFAULT 0, dnd INTEGER NOT NULL DEFAULT 0);`);
 const activityNames=new Set(["spotify","youtube-music","roblox","cs2","dota2","valorant","fortnite","minecraft","gta-v","overwatch","rocket-league","apex-legends","terraria","stardew-valley","hades"]);
-const activities=new Map(), activityLifetime=45000;
+const activities=new Map(), mobileActivities=new Map(), activityLifetime=45000;
 function activityFor(viewer,account){
-  const value=activities.get(account);
+  const mobile=mobileActivities.get(account);
+  const value=mobile?.expires>Date.now()?mobile:activities.get(account);
   if(!value||value.expires<=Date.now())return null;
   if(viewer!==account&&blockedBetween(viewer,account))return null;
   return value.name;
 }
 function clearActivity(account,token){
-  if(activities.get(account)?.token===token)activities.delete(account);
+  for(const list of [activities,mobileActivities])if(list.get(account)?.token===token)list.delete(account);
 }
 const presenceFor=account=>db.prepare('SELECT seen AS lastSeen,dnd FROM presence WHERE account=?').get(account)
   ||{lastSeen:0,dnd:0};
@@ -626,12 +628,25 @@ http.createServer(async(req,res)=>{
     }
     if(post&&p==='/api/desktop-activity'){
       const {name}=await json(req);
-      if(name===''){clearActivity(me,token);return reply({});}
+      if(name===''){if(activities.get(me)?.token===token)activities.delete(me);return reply({});}
       if(!activityNames.has(name))fail(400,'Неизвестная активность');
       const now=Date.now();
       for(const [account,entry] of activities)if(entry.expires<=now)activities.delete(account);
       activities.set(me,{name,token,expires:now+activityLifetime});
       return reply({});
+    }
+    if(p==='/api/mobile-activity'){
+      if(!post){
+        const current=mobileActivities.get(me);
+        return reply({name:current?.expires>Date.now()?current.name:'',expires:current?.expires||0});
+      }
+      const {name}=await json(req);
+      if(name===''){mobileActivities.delete(me);return reply({name,expires:0});}
+      if(!activityNames.has(name))fail(400,'Неизвестная активность');
+      const now=Date.now(), expires=now+3600000;
+      for(const [account,entry] of mobileActivities)if(entry.expires<=now)mobileActivities.delete(account);
+      mobileActivities.set(me,{name,token,expires});
+      return reply({name,expires});
     }
     if(!post&&p==='/api/profile'){
       const target=url.searchParams.get('name')||me;
@@ -827,11 +842,77 @@ http.createServer(async(req,res)=>{
         EXISTS(SELECT 1 FROM sticker_messages WHERE message=m.id) AS sticker
         FROM messages m WHERE ${inbox} AND m.id>? ORDER BY m.id LIMIT 30`).all(me,me,me,me,cursor)});
     }
+    if(post&&p==='/api/pack-import'){
+      const input=await json(req,Math.ceil(stickerImportBytes/3)*4+12000);
+      let title, files, converted=0, skipped=0;
+      if(typeof input.link==='string'){
+        const name=telegramPackName(input.link);
+        if(!name)fail(400,'Вставьте ссылку t.me/addstickers/…');
+        ({title,files,converted,skipped}=await telegramStickers(name,me,fail));
+      }else{
+        title=typeof input.title==='string'?input.title.trim():'';
+        if(!title||title.length>48)fail(400,'Введите название до 48 символов');
+        if(!Array.isArray(input.files)||!input.files.length||input.files.length>stickerImportLimit)fail(400,'Выберите от 1 до 120 стикеров');
+        files=input.files.map(value=>{
+          if(typeof value!=='string'||value.length>Math.ceil(stickerFileLimit/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))
+            fail(400,'Допустимы PNG, JPEG и WebP до 512 КБ');
+          return Buffer.from(value,'base64');
+        });
+      }
+      if(!files.length)fail(400,'В паке нет изображений, которые можно импортировать');
+      if(files.some(file=>!file.length||file.length>stickerFileLimit)||files.reduce((sum,file)=>sum+file.length,0)>stickerImportBytes)
+        fail(413,'Пак превышает 20 МБ или содержит файл больше 512 КБ');
+      const images=files.map(image=>({image,mime:avatarType(image)}));
+      if(db.prepare('SELECT COUNT(*) AS n FROM sticker_packs WHERE owner=?').get(me).n>=10)fail(413,'Можно создать до 10 паков');
+      const id=randomBytes(16).toString('hex');
+      db.exec('BEGIN');
+      try{
+        db.prepare('INSERT INTO sticker_packs VALUES(?,?,?)').run(id,me,title);
+        const insert=db.prepare('INSERT INTO stickers(owner,image,mime) VALUES(?,?,?)');
+        const attach=db.prepare('INSERT INTO sticker_pack_items VALUES(?,?)');
+        for(const {image,mime} of images.reverse())attach.run(id,insert.run(me,image,mime).lastInsertRowid);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({id,title,count:images.length,converted,skipped});
+    }
+    if(!post&&p==='/api/pack-preview'){
+      const id=url.searchParams.get('id');
+      const pack=packId(id)&&db.prepare('SELECT id,title,owner FROM sticker_packs WHERE id=?').get(id);
+      if(!pack)fail(404,'Стикерпак не найден');
+      const stickers=db.prepare('SELECT sticker AS id FROM sticker_pack_items WHERE pack=? ORDER BY sticker DESC').all(id);
+      return reply({id,title:pack.title,own:pack.owner===me,saved:!!accessiblePack(me,id),stickers});
+    }
+    if(!post&&p==='/api/pack-preview-image'){
+      const pack=url.searchParams.get('pack'), id=Number(url.searchParams.get('id'));
+      const image=packId(pack)&&Number.isSafeInteger(id)&&db.prepare(
+        'SELECT s.image,s.mime FROM stickers s JOIN sticker_pack_items p ON p.sticker=s.id WHERE p.pack=? AND p.sticker=?'
+      ).get(pack,id);
+      if(!image)fail(404,'Стикер не найден');
+      res.writeHead(200,{'Content-Type':image.mime});return res.end(image.image);
+    }
+    if(post&&p==='/api/pack-remove'){
+      const {id}=await json(req);
+      const pack=packId(id)&&accessiblePack(me,id);
+      if(!pack)fail(404,'Стикерпак не найден');
+      if(!pack.own){
+        db.prepare('DELETE FROM saved_sticker_packs WHERE account=? AND pack=?').run(me,id);
+        return reply({});
+      }
+      db.exec('BEGIN');
+      try{
+        db.prepare('DELETE FROM stickers WHERE owner=? AND id IN (SELECT sticker FROM sticker_pack_items WHERE pack=?)').run(me,id);
+        db.prepare('DELETE FROM sticker_pack_items WHERE pack=?').run(id);
+        db.prepare('DELETE FROM saved_sticker_packs WHERE pack=?').run(id);
+        db.prepare('DELETE FROM sticker_packs WHERE id=? AND owner=?').run(id,me);
+        db.exec('COMMIT');
+      }catch(error){db.exec('ROLLBACK');throw error;}
+      return reply({});
+    }
     if(!post&&p==='/api/packs'){
       const packs=db.prepare(`SELECT p.id,p.title,p.owner=? AS own FROM sticker_packs p WHERE p.owner=?
         OR EXISTS(SELECT 1 FROM saved_sticker_packs s WHERE s.pack=p.id AND s.account=?)
         ORDER BY own DESC,p.title`).all(me,me,me);
-      return reply({packs});
+      return reply({packs,telegramImportAvailable});
     }
     if(post&&p==='/api/packs'){
       const {title}=await json(req);
