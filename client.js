@@ -835,10 +835,11 @@ function render(data){
     bubble.append(voicePlayer(message,account,target));
    }else if(['image','video'].includes(message.encryptedAttachment)){
     bubble.append(media.inline(message,account,target));
-   }else if(['circle','pdf'].includes(message.encryptedAttachment)){
-    const labels={circle:t('▶ Видеокружок'),pdf:t('Открыть PDF')};
-    const button=actionButton(labels[message.encryptedAttachment],()=>media.show(message));
-    button.className=message.encryptedAttachment==='circle'?'alt circle-video':'alt media-inline';
+   }else if(message.encryptedAttachment==='circle'){
+    bubble.append(media.inlineCircle(message,account,target));
+   }else if(message.encryptedAttachment==='pdf'){
+    const button=actionButton(t('Открыть PDF'),()=>media.show(message));
+    button.className='alt media-inline';
     bubble.append(button);
    }else if(message.encryptedAttachment==='sticker'){
     const image=document.createElement('img');image.className='sticker-message';image.alt=t('Зашифрованный стикер');bubble.append(image);

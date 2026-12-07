@@ -329,3 +329,23 @@ button.inline-media-frame:hover:not(:disabled) { background:var(--panel-hover) }
  border-radius:50%; background:#100e16d9; color:white; font-size:1.05rem;
 }
 .inline-media-hint + .inline-media-play { top:70% }
+
+.inline-media-retry { margin-top:5px; font-size:.8rem }
+.inline-media-frame .inline-media-decoder {
+ position:absolute; width:1px; height:1px; opacity:0; pointer-events:none;
+}
+.inline-circle { width:min(240px,65vw) }
+.inline-circle-stage { position:relative; width:100%; aspect-ratio:1; border-radius:50%; overflow:hidden; background:var(--panel-soft) }
+.inline-circle-ring {
+ position:absolute; inset:0; border-radius:50%; touch-action:none; cursor:crosshair;
+ background:conic-gradient(var(--accent) var(--circle-progress,0deg),var(--border) 0deg);
+}
+.inline-circle-ring[aria-disabled=true] { cursor:default }
+.inline-circle-ring:focus-visible { outline-offset:-3px }
+.inline-circle-stage video,button.inline-circle-toggle { position:absolute; inset:12px; border-radius:50% }
+.inline-circle-stage video { width:calc(100% - 24px); height:calc(100% - 24px); object-fit:cover; background:var(--panel-soft); pointer-events:none }
+button.inline-circle-toggle { display:grid; place-items:center; padding:0; color:white; background:transparent; font-size:1.15rem }
+button.inline-circle-toggle:hover:not(:disabled) { background:#100e162e }
+.inline-circle-toggle span { display:grid; place-items:center; width:42px; height:42px; border-radius:50%; background:#100e16d9 }
+.inline-circle-stage.playing .inline-circle-toggle:not(:hover):not(:focus-visible) span { opacity:0 }
+.inline-circle-status { display:block; margin-top:5px; color:var(--danger); overflow-wrap:anywhere }

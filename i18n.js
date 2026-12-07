@@ -422,6 +422,8 @@ Object.assign(english,{"Фото":"Photo","Скачать актуальную �
 
 Object.assign(english,{"Предпросмотр недоступен":"Preview unavailable"});
 
+Object.assign(english,{"Перемотка видеокружка":"Seek video note","Воспроизвести видеокружок":"Play video note","Поставить видеокружок на паузу":"Pause video note","Не удалось воспроизвести видеокружок":"Could not play the video note","Повторить загрузку":"Retry loading"});
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 

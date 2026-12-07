@@ -12,6 +12,111 @@ window.unicornMediaKind=file=>{
 window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,downloadFile,attachmentAuthor,status})=>{
  const el=id=>document.getElementById(id);
  const library=el('mediaLibrary'),viewer=el('mediaViewer');
+ const circles=new Map();
+ function discardCircle(item){
+  item.request?.abort();
+  item.video.pause();
+  item.video.removeAttribute('src');item.video.load();
+  if(item.url)URL.revokeObjectURL(item.url);
+ }
+ function retainCircles(keep){
+  for(const [id,item] of circles){
+   if(keep.has(id))continue;
+   discardCircle(item);circles.delete(id);
+  }
+ }
+ function inlineCircle(message,account,peer){
+  const share=JSON.stringify(message.share??null);
+  const old=circles.get(message.id);
+  if(old?.share===share)return old.node;
+  if(old)discardCircle(old);
+  const node=document.createElement('div');node.className='inline-circle';
+  const stage=document.createElement('div');stage.className='inline-circle-stage';
+  const video=document.createElement('video');video.playsInline=true;video.preload='metadata';
+  const toggle=button('',()=>togglePlayback());toggle.className='inline-circle-toggle';
+  const icon=document.createElement('span');icon.setAttribute('aria-hidden','true');toggle.append(icon);
+  const ring=document.createElement('div');ring.className='inline-circle-ring';ring.tabIndex=-1;
+  ring.setAttribute('role','slider');ring.setAttribute('aria-label',t('Перемотка видеокружка'));
+  ring.setAttribute('aria-valuemin','0');
+  const help=document.createElement('small');help.className='inline-circle-status';help.setAttribute('role','status');
+  help.hidden=true;
+  stage.append(ring,video,toggle);node.append(stage,help);
+  const item={node,video,share,url:null,request:null,busy:false,duration:0};
+  circles.set(message.id,item);
+
+  function duration(){
+   if(Number.isFinite(video.duration)&&video.duration>0)return video.duration;
+   if(item.duration>0)return item.duration;
+   return video.seekable.length?video.seekable.end(video.seekable.length-1):0;
+  }
+  function update(){
+   const total=duration(), time=Math.min(video.currentTime,total);
+   const ratio=total?time/total:0;
+   ring.style.setProperty('--circle-progress',(ratio*360)+'deg');
+   ring.tabIndex=total?0:-1;
+   ring.setAttribute('aria-disabled',String(!total));
+   ring.setAttribute('aria-valuemax',String(Math.ceil(total)));
+   ring.setAttribute('aria-valuenow',String(Math.floor(time)));
+   icon.textContent=item.busy?'…':video.paused?'▶':'❚❚';
+   toggle.setAttribute('aria-label',t(video.paused?'Воспроизвести видеокружок':'Поставить видеокружок на паузу'));
+   stage.classList.toggle('playing',!video.paused);
+  }
+  async function togglePlayback(){
+   if(item.busy)return;
+   if(!video.paused){video.pause();return;}
+   item.busy=true;help.hidden=true;update();
+   try{
+    if(!item.url){
+     item.request=new AbortController();
+     const file=await fileOf(message,account,peer,item.request.signal);
+     if(item.request.signal.aborted||circles.get(message.id)!==item)return;
+     item.duration=file.duration||0;
+     attachmentAuthor(node,file);
+     item.url=URL.createObjectURL(file);
+     video.src=item.url;
+    }
+    for(const other of circles.values())if(other!==item)other.video.pause();
+    if(video.ended)video.currentTime=0;
+    await video.play();
+   }catch(error){
+    if(circles.get(message.id)!==item||item.request?.signal.aborted)return;
+    if(video.error&&item.url){
+     URL.revokeObjectURL(item.url);item.url=null;video.removeAttribute('src');video.load();
+    }
+    help.textContent=error.message||t('Не удалось воспроизвести видеокружок');help.hidden=false;
+   }finally{item.busy=false;update();}
+  }
+  function seek(target){
+   const total=duration();if(!total)return;
+   video.currentTime=Math.max(0,Math.min(target,total));
+   update();
+  }
+  function seekPointer(event){
+   const rect=ring.getBoundingClientRect();
+   const x=event.clientX-(rect.left+rect.width/2),y=event.clientY-(rect.top+rect.height/2);
+   const turn=(Math.atan2(x,-y)+2*Math.PI)%(2*Math.PI);
+   seek(turn/(2*Math.PI)*duration());
+  }
+  ring.addEventListener('pointerdown',event=>{
+   if(!duration()||event.button!==0)return;
+   const rect=ring.getBoundingClientRect();
+   const radius=Math.hypot(event.clientX-rect.left-rect.width/2,event.clientY-rect.top-rect.height/2);
+   if(radius>rect.width/2+2)return;
+   event.preventDefault();event.stopPropagation();
+   ring.focus({preventScroll:true});ring.setPointerCapture(event.pointerId);seekPointer(event);
+  });
+  ring.addEventListener('pointermove',event=>{if(ring.hasPointerCapture(event.pointerId))seekPointer(event);});
+  ring.addEventListener('click',event=>event.stopPropagation());
+  ring.addEventListener('keydown',event=>{
+   const shifts={ArrowLeft:-2,ArrowDown:-2,ArrowRight:2,ArrowUp:2};
+   if(!Object.hasOwn(shifts,event.key)&&event.key!=='Home'&&event.key!=='End')return;
+   event.preventDefault();event.stopPropagation();
+   seek(event.key==='Home'?0:event.key==='End'?duration():video.currentTime+shifts[event.key]);
+  });
+  for(const event of ['timeupdate','durationchange','loadeddata','play','pause','ended','seeked'])video.addEventListener(event,update);
+  update();
+  return node;
+ }
  const inlinePreviews=new Map(), previewQueue=[];
  const previewLimit=2;
  let previewsLoading=0;
@@ -21,16 +126,19 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
    const item=inlinePreviews.get(Number(entry.target.dataset.previewId));
    if(item?.node!==entry.target)continue;
    previewObserver.unobserve(item.node);
-   previewQueue.push(item);
+   queuePreview(item);
   }
   loadInlinePreviews();
  },{root:el('messages'),rootMargin:'220px 0px'});
  function cancelPreview(item){
   previewObserver.unobserve(item.node);
   item.controller.abort();
+  clearTimeout(item.timer);
+  if(item.url)URL.revokeObjectURL(item.url);
  }
  function retainPreviews(messages=[]){
   const keep=new Set(messages.map(message=>message.id));
+  retainCircles(keep);
   for(const [id,item] of inlinePreviews){
    if(keep.has(id))continue;
    cancelPreview(item);inlinePreviews.delete(id);
@@ -52,41 +160,54 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
    const play=document.createElement('span');play.className='inline-media-play';play.textContent='▶';play.setAttribute('aria-hidden','true');
    tile.append(play);
   }
-  node.append(tile);
-  const item={message,account,peer,kind,node,tile,hint,share,controller:new AbortController()};
+  const retry=button(t('Повторить загрузку'),()=>queuePreview(item));
+  retry.className='inline-media-retry alt';retry.hidden=true;
+  node.append(tile,retry);
+  const item={message,account,peer,kind,node,tile,hint,retry,share,controller:new AbortController(),attempts:0,loading:false,url:null};
   inlinePreviews.set(message.id,item);previewObserver.observe(node);
   return node;
+ }
+ function queuePreview(item){
+  if(item.loading||item.url||item.controller.signal.aborted)return;
+  clearTimeout(item.timer);
+  item.loading=true;item.retry.hidden=true;item.hint.textContent=t('Загрузка…');
+  previewQueue.push(item);loadInlinePreviews();
  }
  function loadInlinePreviews(){
   while(previewsLoading<previewLimit&&previewQueue.length){
    const item=previewQueue.shift();
    if(item.controller.signal.aborted)continue;
    previewsLoading++;
-   drawInline(item).finally(()=>{previewsLoading--;loadInlinePreviews();});
+   drawInline(item).finally(()=>{item.loading=false;previewsLoading--;loadInlinePreviews();});
   }
  }
- async function imageFromBlob(blob,alt,signal){
+ async function imageFromBlob(blob,alt,item,signal){
   const image=document.createElement('img');image.alt=alt;
   const url=URL.createObjectURL(blob);
   try{
    image.src=url;
    await image.decode();
    signal.throwIfAborted();
+   item.url=url;
    return image;
-  }finally{URL.revokeObjectURL(url);}
+  }catch(error){
+   URL.revokeObjectURL(url);
+   throw error;
+  }
  }
- function videoCover(file,signal){
+ function videoCover(file,container,signal){
   return new Promise((resolve,reject)=>{
    signal.throwIfAborted();
    const video=document.createElement('video');video.muted=true;video.playsInline=true;video.preload='auto';
    const url=URL.createObjectURL(file);
+   video.className='inline-media-decoder';video.setAttribute('aria-hidden','true');container.append(video);
    let finished=false;
    const finish=(error,blob)=>{
     if(finished)return;
     finished=true;
     clearTimeout(timeout);signal.removeEventListener('abort',abort);
     video.onloadeddata=video.onerror=null;video.removeAttribute('src');video.load();
-    URL.revokeObjectURL(url);
+    video.remove();URL.revokeObjectURL(url);
     if(error)reject(error);else resolve(blob);
    };
    const abort=()=>finish(signal.reason);
@@ -109,18 +230,23 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
   });
  }
  async function drawInline(item){
-  const {message,account,peer,kind,tile,hint,node,controller:{signal}}=item;
+  const {message,account,peer,kind,tile,hint,node,controller}=item;
+  const signal=AbortSignal.any?.([controller.signal,AbortSignal.timeout(25000)])||controller.signal;
+  item.attempts++;
   try{
    const opened=await fileOf(message,account,peer,signal);
    signal.throwIfAborted();
    attachmentAuthor(node,opened);
    if(!opened.type.startsWith(kind+'/')||opened.type==='image/svg+xml')throw new Error(t('Предпросмотр недоступен'));
-   const blob=kind==='image'?opened:await videoCover(opened,signal);
-   const image=await imageFromBlob(blob,kind==='image'?opened.name:'',signal);
+   const blob=kind==='image'?opened:await videoCover(opened,tile,signal);
+   const image=await imageFromBlob(blob,kind==='image'?opened.name:'',item,signal);
    hint.remove();
    tile.prepend(image);
   }catch(error){
-   if(!signal.aborted){hint.textContent=t('Предпросмотр недоступен');hint.title=error.message;}
+   if(controller.signal.aborted)return;
+   hint.textContent=t('Предпросмотр недоступен');hint.title=error.message;
+   item.retry.hidden=false;
+   if(item.attempts===1)item.timer=setTimeout(()=>{if(node.isConnected)queuePreview(item);},1800);
   }
  }
  const sections={image:t('Изображения'),video:t('Видео'),music:t('Музыка'),voice:t('Голосовые'),pdf:'PDF',file:t('Другое')};
@@ -269,5 +395,5 @@ window.createUnicornMedia=({identity,api,route,getDevice,openAttachment,download
  el('downloadMedia').onclick=()=>{if(file)Promise.resolve(downloadFile(file)).catch(error=>status(error.message));};
  viewer.onclose=resetViewer;
  library.onclose=()=>{sequence++;loading=false;revokeThumbnails();};
- return {show,inline,retainPreviews,previewSend,close:()=>{retainPreviews();if(viewer.open)viewer.close();if(library.open)library.close();}};
+ return {show,inline,inlineCircle,retainPreviews,previewSend,close:()=>{retainPreviews();if(viewer.open)viewer.close();if(library.open)library.close();}};
 };
