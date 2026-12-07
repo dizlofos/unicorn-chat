@@ -1,5 +1,6 @@
 import {games as gameKinds,initial as initialGame,move as gameMove,present as presentGame} from './mini-games.mjs';
 import http from 'node:http';
+import {createBotApi} from './bot-api.mjs';
 import {telegramImportAvailable,telegramPackName,telegramStickers,stickerImportLimit,stickerImportBytes,stickerFileLimit} from './telegram-stickers.mjs';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
@@ -110,7 +111,8 @@ const isGlobalOwner=name=>{
 const isGroupOwner=(name,room)=>isGlobalOwner(name)||!!db.prepare('SELECT 1 FROM groups_chat WHERE id=? AND owner=?')
   .get(Number(room.slice(1)),name);
 function publicProfile(name){
-  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(b.bio,'') AS bio
+  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(b.bio,'') AS bio,
+    EXISTS(SELECT 1 FROM unicorn_bots u WHERE u.account=i.account) AS isBot
     FROM identities i LEFT JOIN profiles p ON p.name=i.account LEFT JOIN profile_bios b ON b.account=i.account WHERE i.account=?`).get(name);
 }
 function knows(me,target){
@@ -269,6 +271,7 @@ const publicFiles=new Map([
   ['/chat.css', ['chat.css','text/css; charset=utf-8']],
   ['/extras.js', ['extras.js','text/javascript; charset=utf-8']],
   ['/downloads/UnicornChat.exe', ['downloads/UnicornChat.exe','application/octet-stream']],
+  ['/downloads/unicorn-bot-example.mjs', ['examples/unicorn-bot-example.mjs','application/octet-stream']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
 ].map(([route,[file,type]])=>[route,{content:readFileSync(new URL(file,import.meta.url)),type}]));
 function validEnvelope(value,limit){
@@ -316,6 +319,7 @@ function pair(me,peer){
   }
   if(typeof peer!=='string'||peer===me||!db.prepare('SELECT 1 FROM users WHERE name=?').get(peer)||!knows(me,peer))fail(404,'Собеседник не найден');
 }
+const botApi=createBotApi(db,{json,fail,requireUnblocked});
 http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
@@ -329,6 +333,7 @@ http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':asset.type,'Content-Length':asset.content.length});
       return res.end(req.method==='HEAD'?undefined:asset.content);
     }
+    if(p.startsWith('/bot/v1/'))return await botApi.publicRequest(req,url,reply);
     const now=Date.now();
     const sessionCookie=readCookie(req,'session');
     const deviceCookie=readCookie(req,'device');
@@ -363,10 +368,12 @@ http.createServer(async(req,res)=>{
       if(!validUsername(username)||typeof password!=='string'||password.length<8||password.length>128)fail(400,'Имя: 3–24 символа. Пароль: 8–128 символов.');
       const user=db.prepare('SELECT u.name,u.salt,u.hash FROM users u JOIN identities i ON i.account=u.name WHERE i.username=?').get(username);
       let name=user?.name;
+      if(p==='/api/login'&&name&&botApi.find(name))fail(401,'Неверное имя или пароль');
       const salt=user?.salt||randomBytes(16).toString('hex');
       const hash=scryptSync(password,salt,64);
       if(p.endsWith('register')){
-        if(user)fail(409,'Это имя уже занято');
+        if(user||db.prepare('SELECT 1 FROM identities i JOIN unicorn_bots b ON b.account=i.account WHERE lower(i.username)=lower(?)').get(username))
+          fail(409,'Это имя уже занято');
         if(db.prepare('SELECT 1 FROM reserved_owner_names WHERE lower(username)=lower(?)').get(username))
           fail(409,'Это имя зарезервировано для владельца Unicorn Chat');
         name=db.prepare('SELECT 1 FROM users WHERE name=?').get(username)?'@'+randomBytes(16).toString('hex'):username;
@@ -463,6 +470,7 @@ http.createServer(async(req,res)=>{
         WHERE d.device=? AND s.expires>? LIMIT 1`).get(device,Date.now());
       res.setHeader('Set-Cookie',[cookie('session',next?.token||'',next?sessionCookieAge:0),cookie('device',device||'',next?deviceCookieAge:0)]);return reply({clearDevice:!next});
     }
+    if(p==='/api/bots')return await botApi.manage(req,me,reply);
     if(!post&&p==='/api/call-config')return reply({iceServers:iceServers(me)});
     if(p==='/api/video-calls'&&(req.method==='GET'||post)){
       if(!post){
@@ -494,6 +502,7 @@ http.createServer(async(req,res)=>{
         if(id&&(!call||!videoAllowed(call,me)))fail(404,'Звонок завершён');
         if(!call){
           pair(me,chat);
+          if(botApi.find(chat))fail(400,'Звонки с ботами недоступны');
           if(!isGroup(chat))requireUnblocked(me,chat);
           const group=isGroup(chat);
           call=[...videoCalls.values()].find(entry=>group?entry.group&&entry.chat===chat:
@@ -552,6 +561,7 @@ http.createServer(async(req,res)=>{
         if(action==='start'){
           if(typeof peer!=='string'||isGroup(peer))fail(400,'Звонки доступны в личных диалогах');
           pair(me,peer);
+          if(botApi.find(peer))fail(400,'Звонки с ботами недоступны');
           requireUnblocked(me,peer);
           if(!validEnvelope(signal,82000))fail(400,'Некорректный сигнал звонка');
           if(calls.size>=1000||callFor(me)||callFor(peer))fail(409,'Один из участников уже занят звонком');
@@ -591,7 +601,10 @@ http.createServer(async(req,res)=>{
       if(!label||label.length>60||!Array.isArray(members)||members.length>30)fail(400,'Введите название и выберите до 30 участников');
       const names=[...new Set(members)];
       if(!names.length)fail(400,'Выберите хотя бы одного участника');
-      for(const name of names){pair(me,name);if(!knows(me,name))fail(404,'Сначала найдите участника в поиске');}
+      for(const name of names){
+        pair(me,name);
+        if(botApi.find(name))fail(400,'Боты пока доступны только в личных чатах');
+      }
       if(names.some(isGroup))fail(400,'Выберите пользователей для группы');
       const count=db.prepare('SELECT COUNT(*) AS n FROM groups_chat WHERE owner=?').get(me).n;
       if(count>=25)fail(413,'Можно создать до 25 групп');
@@ -673,7 +686,8 @@ http.createServer(async(req,res)=>{
         fail(403,'Это имя зарезервировано для владельца Unicorn Chat');
       if(changed&&current.changed&&now-current.changed<renamePeriod)
         fail(409,'Следующая смена имени пользователя доступна '+new Date(current.changed+renamePeriod).toISOString().slice(0,10));
-      if(changed&&db.prepare('SELECT 1 FROM identities WHERE username=?').get(username))fail(409,'Это имя пользователя уже занято');
+      if(changed&&db.prepare(`SELECT 1 FROM identities i WHERE i.username=? OR
+        (lower(i.username)=lower(?) AND EXISTS(SELECT 1 FROM unicorn_bots b WHERE b.account=i.account))`).get(username,username))fail(409,'Это имя пользователя уже занято');
       db.exec('BEGIN');
       try{
         db.prepare('UPDATE identities SET username=?,nickname=?,changed=? WHERE account=?').run(username,display,changed?now:current.changed,me);
@@ -773,7 +787,10 @@ http.createServer(async(req,res)=>{
         LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room LEFT JOIN chat_settings s ON s.owner=gm.name AND s.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
       return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].map(person=>{
-        if(!person.isGroup)person.activity=activityFor(me,person.name);
+        if(!person.isGroup){
+          person.activity=activityFor(me,person.name);
+          person.isBot=!!botApi.find(person.name);
+        }
         const settings=chatSetting(me,person.name);
         if(!settings)return person;
         const {cleared,deleted,muted,archived,unread,folder,blocked}=settings;
@@ -1001,6 +1018,15 @@ http.createServer(async(req,res)=>{
     const inChat=group?'recipient=?':'((sender=? AND recipient=?) OR (sender=? AND recipient=?))';
     const chatArgs=group?[peer]:[me,peer,peer,me];
     const cutoff=chatSetting(me,peer)?.cleared||0;
+    const bot=group?null:botApi.find(peer);
+    if(post&&p==='/api/bot-send'){
+      if(!bot)fail(400,'Выберите чат с ботом');
+      const {text}=await json(req);
+      touchPresence.run(me,Date.now());
+      return reply(botApi.postUserMessage(me,peer,text));
+    }
+    if(bot&&(p==='/api/keys'||post&&['/api/send','/api/upload','/api/game','/api/edit-message'].includes(p)))
+      fail(400,'В чате с ботом можно отправлять только текст');
     if(post&&!group&&['/api/send','/api/upload','/api/game','/api/react-message'].includes(p))requireUnblocked(me,peer);
     if(post&&(p==='/api/react-message'||p==='/api/pin-message')){
       const {id,emoji,pinned}=await json(req);
@@ -1143,8 +1169,9 @@ http.createServer(async(req,res)=>{
           if(found)message.share={sender:JSON.parse(found.public_key),box:[found.recipient,found.nonce,found.box]};
         }
       }
+      if(bot)for(const message of messages)message.botMessage=true;
       if(media)return reply({messages,next:messages.length===25?messages.at(-1).id:null});
-      const game=group?null:presentGame(currentGame(me,peer),me);
+      const game=group||bot?null:presentGame(currentGame(me,peer),me);
       return reply({messages,game,latest,pinned,readByPeer});
     }
     if(post&&p==='/api/send'){

@@ -12,6 +12,7 @@
 <button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button><button type="button" data-filter="archive" aria-pressed="false">Архив</button><span id="chatFolders" hidden></span>
 </nav><div class="contact-list"><button id="stickBot" type="button" class="contact bot-entry"><span class="avatar" aria-hidden="true">✦</span><strong>Stick</strong><small>Стикерпаки</small></button><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
 <div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="manageGroupTopics" class="alt tool" type="button" title="Подчаты" aria-label="Управление подчатами" hidden>☷</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
+<div id="botChatNotice" class="bot-chat-notice" hidden><span>Текст в этом чате доступен боту и его владельцу.</span><button id="startBot" class="alt" type="button" hidden>Запустить бота</button></div>
 <button id="pinnedMessage" type="button" class="alt pinned-message" hidden></button>
 <div id="selectionBar" class="selection-bar" hidden>
  <span id="selectionCount" aria-live="polite"></span>
@@ -64,6 +65,26 @@
  <div id="packPreviewGrid" class="pack-preview-grid"></div>
  <footer><button id="packPreviewAction" type="button" hidden>Сохранить пак</button></footer>
 </dialog>
+<dialog id="botsDialog" class="bots-dialog" aria-labelledby="botsTitle">
+<h2 id="botsTitle">Мои боты</h2>
+<p id="botsStatus" role="status" hidden></p>
+<div id="myBots" class="bot-list"></div>
+<form id="newBotForm">
+ <label>Название бота<input name="nickname" maxlength="48" placeholder="Например, Справочник" required></label>
+ <label>Имя бота<input name="username" maxlength="24" placeholder="example_bot" autocapitalize="off" spellcheck="false" required></label>
+ <small>Имя должно оканчиваться на _bot.</small>
+ <button type="submit">Создать бота</button>
+</form>
+<section id="newBotCredentials" hidden>
+ <h3 id="newBotTokenTitle">Токен бота</h3>
+ <small>Скопируйте токен. Он показан один раз и даёт доступ к сообщениям бота.</small>
+ <input id="newBotToken" readonly autocomplete="off" spellcheck="false" aria-labelledby="newBotTokenTitle">
+ <button id="copyBotToken" class="alt" type="button">Скопировать токен</button>
+</section>
+<section class="bot-api-links"><a href="/downloads/unicorn-bot-example.mjs" download>Скачать пример бота для Node.js</a>
+<a href="https://github.com/dizlofos/unicorn-chat/blob/main/BOT_API.md" target="_blank" rel="noopener noreferrer">Документация Bot API</a></section>
+<button id="closeBots" class="alt" type="button">Закрыть</button>
+</dialog>
 <dialog id="stickDialog"><h2>Stick</h2>
 <details class="sticker-import"><summary>Импорт из Telegram</summary>
 <form id="importStickerFiles"><label>Название пака<input name="title" maxlength="48" required></label>
@@ -105,6 +126,7 @@
 <label>Шестизначный код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
 <label id="legacyCode" hidden>Код из прежнего аутентификатора или резервный код<input name="legacyCode" maxlength="20"></label>
 <button id="securityAction">Включить защиту</button></form></section>
+<button id="openBots" type="button" class="alt">Мои боты</button>
 <button id="editFromSettings" type="button" class="alt">Редактировать профиль</button>
 <section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label></section>
 <section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>

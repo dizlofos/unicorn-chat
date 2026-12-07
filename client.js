@@ -308,7 +308,7 @@ function contactTitle(){
  if(selected.isGroup)title.textContent=accountName(selected);
  else{
   const presence=document.createElement('span');presence.className='contact-presence';
-  presence.textContent=presenceText(selected);
+  presence.textContent=selected.isBot?t('Бот'):presenceText(selected);
   presence.dataset.online=String(presence.textContent===t('В сети'));
   title.replaceChildren(profileLink(selected,true),presence);
   const activity=activityText(selected);
@@ -528,6 +528,7 @@ function renderContacts(){
   button.setAttribute('aria-pressed',String(peer===person.name));
   const name=document.createElement('span');name.className='contact-name';name.textContent=(person.parent?'↳ ':'')+accountName(person);
   const details=document.createElement('span');details.className='contact-details';
+  if(person.isBot){const badge=document.createElement('span');badge.className='bot-badge';badge.textContent=t('Бот');details.append(badge);}
   if(person.isOwner){const badge=document.createElement('span');badge.className='creator-badge';badge.textContent=t('Создатель');details.append(badge);}
   if(pinned.has(person.name)){const mark=document.createElement('span');mark.className='pinned';mark.textContent='★';mark.setAttribute('aria-label',t('Закреплён'));details.append(mark);}
   if(person.unread||person.manualUnread){
@@ -547,14 +548,21 @@ function renderContacts(){
   button.onclick=()=>choose(person.name);return button;
  }));
  contactTitle();
- $('start').hidden=!peer||!!selectedContact()?.isGroup;
+ const selectedBot=!!selectedContact()?.isBot;
+ $('botChatNotice').hidden=!selectedBot;
+ if(!selectedBot)$('startBot').hidden=true;
+ $('attachButton').hidden=selectedBot;
+ $('stickerButton').hidden=selectedBot;
+ $('start').hidden=!peer||!!selectedContact()?.isGroup||selectedBot;
  $('pinDialog').hidden=!peer;
  $('pinDialog').textContent=pinned.has(peer)?'★':'☆';
  $('pinDialog').setAttribute('aria-pressed',String(pinned.has(peer)));
- $('openMedia').hidden=!peer;
+ $('openMedia').hidden=!peer||selectedBot;
  const group=selectedContact();
  $('manageGroupTopics').hidden=!group?.isGroup||!(selfProfile?.isOwner||group.owner===me);
  voice?.updateButton();
+ if(selectedBot)$('voiceNoteButton').hidden=true;
+ else voiceNotes?.update();
 }
 
 const messageMenu=$('messageMenu'), selection=new Map();
@@ -685,8 +693,8 @@ function showMessageMenu(entry,bubble,point){
    try{await action();}catch(error){status(error.message);}
   }));
  }
- add(t('Ответить'),()=>{setReply({sender:display,preview:entry.preview().slice(0,140)});draft.focus();});
- if(message.sender===account&&entry.value())add(t('Изменить'),()=>openEditor(message.id,account,target,entry.value()));
+ if(!message.botMessage)add(t('Ответить'),()=>{setReply({sender:display,preview:entry.preview().slice(0,140)});draft.focus();});
+ if(!message.botMessage&&message.sender===account&&entry.value())add(t('Изменить'),()=>openEditor(message.id,account,target,entry.value()));
  add(entry.pinned?t('Открепить'):t('Закрепить'),()=>act(()=>api(route('pin-message',target),{id:message.id,pinned:!entry.pinned})));
  if(entry.value())add(t('Копировать текст'),()=>copyMessageValue(entry.value().text));
  add(t('Копировать ссылку'),()=>{
@@ -735,7 +743,7 @@ function renderForwardPreview(){
  }));
 }
 function openForward(entries){
- const targets=contacts;
+ const targets=contacts.filter(person=>!person.isBot);
  const select=forwardForm.elements.target;
  select.replaceChildren(new Option(t('Выберите диалог'),''),...targets.map(person=>new Option(accountName(person),person.name)));
  forwardEntries=entries.slice().sort((a,b)=>a.message.id-b.message.id);
@@ -914,6 +922,7 @@ function render(data){
  rendered=key;
  const log=logView(), nearEnd=isAtEnd(), oldTop=log.scrollTop;
  latestShown=data.latest??data.messages.at(-1)?.id??0;
+ $('startBot').hidden=!selectedContact()?.isBot||data.messages.length>0;
  closeMessageMenu();
  renderMessageToolbar(data);
  const present=new Set(data.messages.map(message=>message.id));
@@ -934,7 +943,7 @@ function render(data){
   bubble.tabIndex=0;
   bubble.classList.toggle('message-chosen',selection.has(message.id));
   const account=me,target=peer, display=message.senderNick||message.sender;
-  let editable=message.body&&!message.body.startsWith('uc2:')?{text:message.body,reply:null}:null;
+  let editable=message.body&&(message.botMessage||!message.body.startsWith('uc2:'))?{text:message.body,reply:null}:null;
   let preview=message.body||message.filename||(message.encryptedAttachment==='voice'?t('Голосовое сообщение'):message.sticker||message.encryptedAttachment==='sticker'?t('Стикер'):t('Вложение'));
   if(message.encryptedAttachment){
    if(message.encryptedAttachment==='voice'){
@@ -965,7 +974,7 @@ function render(data){
   }else if(message.sticker){
    const image=document.createElement('img');image.className='sticker-message';image.alt=t('Стикер');
    image.src='/api/sticker-image?message=1&id='+message.id;bubble.append(image);
-  }else if(message.body.startsWith('uc2:')){
+  }else if(!message.botMessage&&message.body.startsWith('uc2:')){
    const label=document.createElement('span');label.className='cipher-label';label.textContent=t('🔒 Зашифровано');
    const content=document.createElement('div');content.className='cipher-content';content.textContent=t('Расшифровка…');
    bubble.append(label,content);
@@ -1196,12 +1205,15 @@ draft.addEventListener('keydown',event=>{
 });
 $('compose').onsubmit=event=>{
  event.preventDefault();
- const text=draft.value, target=peer, account=me, reply=replyDraft;
+ const text=draft.value, target=peer, account=me, reply=replyDraft, bot=!!selectedContact()?.isBot;
  if(!text.trim()||!target)return;
  act(async()=>{
-  const body=await encryptFor(reply?JSON.stringify({format:'unicorn-reply-v1',text,reply}):text,account,target);
-  if(me!==account)throw new Error(t('Аккаунт изменился'));
-  await api(route('send',target),{text:body});
+  if(bot)await api(route('bot-send',target),{text});
+  else{
+   const body=await encryptFor(reply?JSON.stringify({format:'unicorn-reply-v1',text,reply}):text,account,target);
+   if(me!==account)throw new Error(t('Аккаунт изменился'));
+   await api(route('send',target),{text:body});
+  }
   if(peer===target&&draft.value===text){draft.value='';if(reply===replyDraft)setReply(null);}
   else if(drafts.get(target)?.text===text)drafts.delete(target);
  });
@@ -1348,6 +1360,76 @@ $('settings').onclick=()=>{
  settingsStatus(mailAvailable?'':t('Отправка кодов по почте ещё не настроена на сервере'));
  showSecurity();updatePreferences();loadAccounts();dialog.showModal();
 };
+const botsDialog=$('botsDialog'), botForm=$('newBotForm');
+let botOperation=false;
+function botStatus(message=''){
+ $('botsStatus').textContent=message;
+ $('botsStatus').hidden=!message;
+}
+function showBotToken(token=''){
+ $('newBotToken').value=token;
+ $('newBotCredentials').hidden=!token;
+}
+async function loadMyBots(){
+ const account=me;
+ const {bots}=await api('bots');
+ if(account!==me||!botsDialog.open)return;
+ $('myBots').replaceChildren(...bots.map(bot=>{
+  const row=document.createElement('div');row.className='bot-list-row';
+  const label=document.createElement('strong');label.textContent=bot.nickname+' · @'+bot.username;
+  const actions=document.createElement('div');actions.className='bar';
+  const chat=actionButton(t('Открыть чат'),()=>act(async()=>{
+   if(me!==account)return;
+   const {person}=await api('contact',{username:bot.username});
+   if(me!==account)return;
+   if(!contacts.some(item=>item.name===person.name))contacts.push(person);
+   botsDialog.close();choose(person.name);
+  }));
+  const token=actionButton(t(bot.enabled?'Выпустить новый токен':'Включить и выпустить токен'),()=>manageBot(async()=>{
+   if(bot.enabled&&!confirm(t('Выпустить токен? Старый токен перестанет работать.')))return;
+   const result=await api('bots',{action:'rotate',name:bot.name});
+   if(me!==account||!botsDialog.open)return;
+   showBotToken(result.token);await loadMyBots();
+  }));
+  const disable=actionButton(t('Отключить бота'),()=>manageBot(async()=>{
+   if(!confirm(t('Отключить этого бота?')))return;
+   await api('bots',{action:'disable',name:bot.name});
+   if(me!==account||!botsDialog.open)return;
+   showBotToken();await loadMyBots();
+  }));
+  for(const button of [chat,token,disable])button.className='alt';
+  actions.append(chat,token);if(bot.enabled)actions.append(disable);
+  row.append(label,actions);return row;
+ }));
+}
+async function manageBot(work){
+ if(botOperation)return;
+ const submit=botForm.querySelector('button[type=submit]');
+ botOperation=true;submit.disabled=true;botStatus();
+ try{await work();}catch(error){if(botsDialog.open)botStatus(error.message);}
+ finally{botOperation=false;submit.disabled=false;}
+}
+$('openBots').onclick=()=>{
+ dialog.close();showBotToken();botStatus();botsDialog.showModal();manageBot(loadMyBots);
+};
+$('closeBots').onclick=()=>botsDialog.close();
+botsDialog.onclose=()=>{showBotToken();botStatus();botForm.reset();$('myBots').replaceChildren();};
+botForm.onsubmit=event=>{
+ event.preventDefault();
+ const account=me, data=Object.fromEntries(new FormData(botForm));
+ manageBot(async()=>{
+  const {token}=await api('bots',{action:'create',...data});
+  if(me!==account||!botsDialog.open)return;
+  botForm.reset();showBotToken(token);await loadMyBots();
+ });
+};
+$('copyBotToken').onclick=()=>manageBot(async()=>{
+ await copyMessageValue($('newBotToken').value);botStatus(t('Токен скопирован'));
+});
+$('startBot').onclick=()=>act(async()=>{
+ const bot=selectedContact();if(!bot?.isBot)return;
+ await api(route('bot-send',bot.name),{text:'/start'});
+});
 const editDialog=$('editProfileDialog'), editProfile=$('editProfile');
 function profileStatus(message=''){
  $('editProfileStatus').textContent=message;
@@ -1429,7 +1511,7 @@ function resetAccount(){
  activityEpoch++;activityAnnounced='';lastDetectedActivity=null;
  closeDialogMenu();clearHistoryDialog.close();filter='all';
  resetMessageActions();
- voice?.reset();for(const id of ['editMessage','stickerDialog','stickDialog','packPreview','gameMenu','profileDialog'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
+ voice?.reset();for(const id of ['editMessage','stickerDialog','stickDialog','packPreview','botsDialog','gameMenu','profileDialog'])$(id).close();addingAccount=false;me='';selfProfile=null;contacts=[];searchGeneration++;$('searchResult').hidden=true;$('contactSearch').value='';ownAvatar=false;deviceKey=null;deviceAccount='';inboxCursor=null;generation++;
  translations.clear();listKey='';$('notice').hidden=true;$('cancelAdd').hidden=true;
  choose('');drafts.clear();readThrough.clear();
 }
@@ -1535,7 +1617,7 @@ async function inbox(account,stamp){
  const title=contacts.find(item=>item.name===target)?.title||latest.senderNick||sender;
  let content=t('Новое сообщение');
  if(previews){
-  if(latest.body.startsWith('uc2:')){
+  if(!contacts.find(item=>item.name===target)?.isBot&&latest.body.startsWith('uc2:')){
    try{content=readText(await secureChat.decrypt(latest.body,account,target,sender,await getDevice())).text.slice(0,120);if(/^stick:[a-f0-9]{32}$/.test(content))content=t('Стикерпак');}
    catch{content=t('Зашифрованное сообщение');}
   }else content=latest.body||latest.filename||(latest.encryptedAttachment==='voice'?t('Голосовое сообщение'):latest.sticker||latest.encryptedAttachment==='sticker'?t('Стикер'):t('Вложение'));
@@ -1849,7 +1931,7 @@ topicForm.onsubmit=async event=>{
 const groupDialog=$('groupDialog'), groupForm=$('groupForm');
 $('newGroup').onclick=()=>{
  groupForm.reset();$('groupError').hidden=true;
- $('groupMembers').replaceChildren(...contacts.filter(item=>!item.isGroup).map(person=>{
+ $('groupMembers').replaceChildren(...contacts.filter(item=>!item.isGroup&&!item.isBot).map(person=>{
   const label=document.createElement('label'), box=document.createElement('input');
   box.type='checkbox';box.name='members';box.value=person.name;
   label.append(box,document.createTextNode(accountName(person)));return label;
@@ -1899,12 +1981,12 @@ games=createUnicornGames({
 });
 voice=createUnicornCalls({
  api, getDevice, keysFor:target=>api(route('keys',target)),
- identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes?.inUse()||false}),
+ identity:()=>({account:me,peer: selectedContact()?.isBot?'':peer,label:selectedContact()?accountName(selectedContact()):peer,group:!!selectedContact()?.isGroup,recording:voiceNotes?.inUse()||false}),
  status,
 });
 emojiPicker=createUnicornEmojiPicker({draft});
 voiceNotes=createVoiceNotes({
- identity:()=>({account:me,peer}),canRecord:()=>!voice?.inUse(),status,
+ identity:()=>({account:me,peer: selectedContact()?.isBot?'':peer}),canRecord:()=>!voice?.inUse()&&!selectedContact()?.isBot,status,
  send:async(file,target,account,metadata,kind)=>{await sendAttachment(file,kind,target,account,metadata);refresh();},
  onChange:()=>voice?.updateButton(),
 });

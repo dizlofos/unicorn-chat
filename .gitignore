@@ -1,1 +1,4 @@
 /data/
+
+.bot.env
+.unicorn-bot-offset-*
