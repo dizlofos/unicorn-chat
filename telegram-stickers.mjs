@@ -42,11 +42,11 @@ export async function telegramStickers(name,account,fail){
   const results=new Array(set.stickers.length);
   for(let offset=0;offset<set.stickers.length;offset+=6){
    await Promise.all(set.stickers.slice(offset,offset+6).map(async(sticker,index)=>{
-    const animated=sticker.is_animated||sticker.is_video;
+    const animated=sticker.is_animated;
     const id=animated?sticker.thumbnail?.file_id:sticker.file_id;
     if(!id){skipped++;return;}
     const file=await call('getFile',{file_id:id});
-    if(!file?.file_path||!/^[a-zA-Z0-9_/-]+\.(?:webp|png|jpe?g)$/i.test(file.file_path)){skipped++;return;}
+    if(!file?.file_path||!/^[a-zA-Z0-9_/-]+\.(?:webp|png|jpe?g|webm)$/i.test(file.file_path)){skipped++;return;}
     const image=await get(root+'/file/bot'+token+'/'+file.file_path,stickerFileLimit);
     total+=image.length;
     if(total>stickerImportBytes)fail(413,'Пак превышает 20 МБ');

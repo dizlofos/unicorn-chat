@@ -147,6 +147,8 @@ $('mobileActivityForm').onsubmit=async event=>{
  }catch(error){if(me===account)settingsStatus(error.message);}
  finally{button.disabled=false;}
 };
+let sharedPack=new URLSearchParams(location.search).get('pack');
+let community=null;
 const translators=new Map();
 let games=null,voice=null,emojiPicker=null,voiceNotes=null,media=null;
 const hasTranslator=()=>typeof window.LanguageDetector!=='undefined'&&typeof window.Translator!=='undefined';
@@ -296,6 +298,8 @@ async function openProfile(name){
   $('publicUsername').textContent='@'+person.username;
   $('creatorProfileBadge').hidden=!person.isOwner;
   renderProfilePresence(person);
+  $('publicRoles').textContent=(person.roles||[]).join(' · ');
+  $('publicRoles').hidden=!person.roles?.length;
   $('publicBio').textContent=person.bio;
   $('publicBio').hidden=!person.bio;
   $('profileDialog').showModal();
@@ -508,7 +512,6 @@ function renderContacts(){
  if(key===listKey)return;
  listKey=key;
  renderFolderFilters();
- $('stickBot').hidden=filter!=='all';
  const shown=contacts.filter(person=>{
   if(filter==='archive')return !!person.archived;
   if(person.archived)return false;
@@ -773,7 +776,7 @@ async function forwardMessage(entry,destination,withAuthor){
   file=new File([blob],message.filename||'sticker',{type:blob.type});
  }
  if(account!==me)throw new Error(t('Аккаунт изменился'));
- await sendAttachment(file,kind,destination,account,{forwarded:withAuthor?(file.forwarded||display):null,duration:file.duration});
+ await sendAttachment(file,kind,destination,account,{forwarded:withAuthor?(file.forwarded||display):null,duration:file.duration,pack:file.pack});
 }
 $('cancelForward').onclick=()=>forwardDialog.close();
 forwardDialog.addEventListener('cancel',event=>{
@@ -916,6 +919,28 @@ function voicePlayer(message,account,target){
  const item={node,audio,url:null};voicePlayers.set(message.id,item);
  return node;
 }
+const stickerUrls=new Set();
+function clearStickerUrls(){
+ for(const url of stickerUrls)URL.revokeObjectURL(url);
+ stickerUrls.clear();
+}
+function stickerMedia(mime,src){
+ const video=typeof mime==='string'&&mime.startsWith('video/');
+ const node=document.createElement(video?'video':'img');
+ if(video){node.muted=true;node.autoplay=true;node.loop=true;node.playsInline=true;node.preload='metadata';node.setAttribute('aria-label',t('Стикер'));}
+ else{node.alt=t('Стикер');node.loading='lazy';}
+ if(src)node.src=src;
+ return node;
+}
+function emojiOnly(text){
+ const remainder=text.trim().replace(/[#*0-9]\ufe0f?\u20e3/gu,'')
+  .replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u200d\ufe0e\ufe0f\u{e0020}-\u{e007f}\s]/gu,'');
+ return !remainder&&/\p{Extended_Pictographic}|\p{Regional_Indicator}|[#*0-9]\ufe0f?\u20e3/u.test(text);
+}
+function stickerPackLink(pack){
+ const url=new URL('/',location.origin);
+ url.searchParams.set('pack',pack);return url.href;
+}
 function render(data){
  const key=JSON.stringify(data);
  if(key===rendered)return;
@@ -927,18 +952,23 @@ function render(data){
  renderMessageToolbar(data);
  const present=new Set(data.messages.map(message=>message.id));
  clearVoicePlayers(present);
+ clearStickerUrls();
  media.retainPreviews(data.messages);
  for(const id of selection)if(!present.has(id))selection.delete(id);
  syncSelection();
  let lastDay='';
- log.replaceChildren(...data.messages.flatMap(message=>{
+ log.replaceChildren(...data.messages.flatMap((message,index)=>{
   const date=dayFormat.format(new Date(message.created));
   let separator;
   if(date!==lastDay){
    separator=document.createElement('div');separator.className='message-day';separator.textContent=date;lastDay=date;
   }
   const bubble=document.createElement('article');
-  bubble.className='bubble'+(message.sender===me?' mine':'');
+  const groupChat=peer.startsWith('#');
+  const next=data.messages[index+1];
+  const lastInRun=groupChat&&(!next||next.sender!==message.sender||dayFormat.format(new Date(next.created))!==date);
+  bubble.className='bubble'+(message.sender===me?' mine':'')+(groupChat?' group-message':' direct-message');
+  if(message.encryptedAttachment==='sticker'||message.sticker)bubble.classList.add('bare-message');
   bubble.dataset.message=message.id;
   bubble.tabIndex=0;
   bubble.classList.toggle('message-chosen',selection.has(message.id));
@@ -959,13 +989,23 @@ function render(data){
     button.className='alt media-inline';
     bubble.append(button);
    }else if(message.encryptedAttachment==='sticker'){
-    const image=document.createElement('img');image.className='sticker-message';image.alt=t('Зашифрованный стикер');bubble.append(image);
+    const holder=document.createElement('div');holder.className='sticker-message-holder';
+    holder.textContent=t('Загрузка…');bubble.append(holder);
     openAttachment(message,account,target).then(file=>{
-     if(!file.type.startsWith('image/'))throw new Error(t('Недопустимый стикер'));
-     const url=URL.createObjectURL(file);
-     image.onload=image.onerror=()=>URL.revokeObjectURL(url);
-     image.src=url;attachmentAuthor(bubble,file);
-    }).catch(()=>{image.alt=t('Стикер недоступен на этом устройстве');});
+     if(!holder.isConnected)return;
+     if(!file.type.startsWith('image/')&&file.type!=='video/webm')throw new Error(t('Недопустимый стикер'));
+     const url=URL.createObjectURL(file), image=stickerMedia(file.type);
+     image.className='sticker-message';
+     if(image.tagName==='IMG')image.loading='eager';
+     stickerUrls.add(url);
+     image.addEventListener('error',()=>{URL.revokeObjectURL(url);stickerUrls.delete(url);},{once:true});
+     image.src=url;
+     if(file.pack){
+      const button=actionButton('',()=>openPackPreview(file.pack));button.className='sticker-pack-trigger';
+      button.setAttribute('aria-label',t('Открыть пак'));button.append(image);holder.replaceChildren(button);
+     }else holder.replaceChildren(image);
+     attachmentAuthor(holder,file);
+    }).catch(()=>{holder.textContent=t('Стикер недоступен на этом устройстве');});
    }else{
     const button=document.createElement('button');button.className='alt';button.textContent=t('🔒 Скачать вложение');
     button.onclick=()=>act(async()=>{const file=await openAttachment(message,account,target);attachmentAuthor(bubble,file);await downloadFile(file);});
@@ -989,7 +1029,11 @@ function render(data){
      }
      quote(content,reply);
      if(renderPackMessage(content,text))preview=t('Стикерпак');
-     else{content.append(document.createTextNode(text));if(message.sender!==account)translatedLine(content,text,message.id+':'+(message.edited||0));}
+     else{
+      content.append(document.createTextNode(text));
+      if(!reply&&!forwarded&&emojiOnly(text))bubble.classList.add('bare-message','emoji-message');
+      else if(message.sender!==account)translatedLine(content,text,message.id+':'+(message.edited||0));
+     }
      if(selection.has(message.id))syncSelection();
     })
     .catch(()=>content.textContent=target.startsWith('#')?t('Ожидаем ключ от участника группы'):t('Недоступно на этом устройстве'));
@@ -1000,7 +1044,8 @@ function render(data){
    }
   }else{
    bubble.append(document.createTextNode(message.body));
-   if(message.sender!==me)translatedLine(bubble,message.body,message.id);
+   if(emojiOnly(message.body))bubble.classList.add('bare-message','emoji-message');
+   else if(message.sender!==me)translatedLine(bubble,message.body,message.id);
   }
   const meta=document.createElement('small');
   meta.textContent=new Date(message.created).toLocaleTimeString(appLocale,{hour:'2-digit',minute:'2-digit'})+(message.edited?t(' · изменено'):'');
@@ -1011,7 +1056,11 @@ function render(data){
   more.className='message-more';
   more.setAttribute('aria-label',t('Действия с сообщением'));
   more.setAttribute('aria-haspopup','true');
-  tools.append(profileLink({name:message.sender,nickname:display,isOwner:message.senderOwner}),meta,more);
+  if(lastInRun){
+   const author=profileLink({name:message.sender,nickname:display,isOwner:message.senderOwner,avatar:message.senderAvatar},true);
+   author.classList.add('group-message-author');tools.append(author);
+  }
+  tools.append(meta,more);
   if(selection.has(message.id))selection.set(message.id,entry);
   if(message.reactions?.length){
    const list=document.createElement('div');list.className='message-reactions';
@@ -1079,9 +1128,13 @@ async function refresh(){
   const freshAccount=!me;
   me=data.me;selfProfile=data.self;contacts=data.people;ownAvatar=data.avatar;factor=data.factor;mailAvailable=data.mailAvailable;
   $('auth').hidden=true;$('workspace').hidden=false;$('logout').hidden=false;$('me').textContent=myNick();
-  if(freshAccount)desktopActivityTick();
+  if(freshAccount){
+   desktopActivityTick();
+   if(/^[a-f0-9]{32}$/.test(sharedPack||'')){const id=sharedPack;sharedPack=null;openPackPreview(id);}
+  }
   if(!$('doNotDisturb').disabled)$('doNotDisturb').checked=!!selfProfile.dnd;
   $('ownerBadge').hidden=!selfProfile.isOwner;
+  $('openModeration').hidden=!selfProfile.canModerate;
   if(pendingChat){
    const target=pendingChat;pendingChat=null;
    if(contacts.some(item=>item.name===target))choose(target);
@@ -1133,7 +1186,7 @@ function choose(name){
  generation++;peer=name;rendered='';latestShown=0;
  resetMessageActions();
  $('workspace').classList.toggle('selected',!!name);
- clearVoicePlayers();media?.close();voiceNotes?.close();emojiPicker?.close();$('messages').replaceChildren();games?.render(null);
+ clearVoicePlayers();clearStickerUrls();media?.close();voiceNotes?.close();emojiPicker?.close();$('messages').replaceChildren();games?.render(null);
  $('compose').hidden=!name;$('start').disabled=!name;
  const saved=drafts.get(name);
  draft.value=saved?.text||'';setReply(saved?.reply||null);
@@ -1158,6 +1211,7 @@ async function searchUsers(term,stamp){
    open.onclick=()=>act(async()=>{
     const {person:added}=await api('contact',{username:match.username});
     if(!contacts.some(item=>item.name===added.name))contacts=[...contacts,added];
+    $('peopleSearchDialog').close();
     $('contactSearch').value='';output.hidden=true;choose(added.name);
    });
    row.append(label,open);return row;
@@ -1410,7 +1464,7 @@ async function manageBot(work){
  finally{botOperation=false;submit.disabled=false;}
 }
 $('openBots').onclick=()=>{
- dialog.close();showBotToken();botStatus();botsDialog.showModal();manageBot(loadMyBots);
+ $('addDialog').close();dialog.close();showBotToken();botStatus();botsDialog.showModal();manageBot(loadMyBots);
 };
 $('closeBots').onclick=()=>botsDialog.close();
 botsDialog.onclose=()=>{showBotToken();botStatus();botForm.reset();$('myBots').replaceChildren();};
@@ -1508,6 +1562,7 @@ security.onsubmit=event=>{
  });
 };
 function resetAccount(){
+ community?.close();$('addDialog').close();$('peopleSearchDialog').close();
  activityEpoch++;activityAnnounced='';lastDetectedActivity=null;
  closeDialogMenu();clearHistoryDialog.close();filter='all';
  resetMessageActions();
@@ -1673,7 +1728,7 @@ async function openPackPreview(id){
  if(!id)return;
  const account=me, stamp=++packPreviewVersion;
  const action=$('packPreviewAction'), grid=$('packPreviewGrid');
- action.hidden=true;grid.replaceChildren();
+ action.hidden=true;$('copyPackLink').hidden=true;grid.replaceChildren();
  $('packPreviewTitle').textContent=t('Стикерпак');
  if(!packPreview.open)packPreview.showModal();
  stickerStatus('packPreviewStatus',t('Загрузка…'));
@@ -1683,14 +1738,14 @@ async function openPackPreview(id){
   if(!current())return;
   $('packPreviewTitle').textContent=pack.title;
   grid.replaceChildren(...pack.stickers.map(sticker=>{
-   const image=document.createElement('img');image.alt=t('Стикер');image.loading='lazy';
-   image.src='/api/pack-preview-image?pack='+encodeURIComponent(pack.id)+'&id='+sticker.id;
-   return image;
+   return stickerMedia(sticker.mime,'/api/pack-preview-image?pack='+encodeURIComponent(pack.id)+'&id='+sticker.id);
   }));
   stickerStatus('packPreviewStatus',pack.stickers.length?'':t('В этом паке пока нет стикеров.'));
   action.disabled=false;action.hidden=false;
   action.classList.toggle('alt',pack.saved);
-  action.textContent=t(pack.own?'Удалить пак':pack.saved?'Убрать из сохранённых':'Сохранить пак')+' · '+pack.stickers.length;
+  action.textContent=t(pack.own?'Удалить свой пак':pack.saved?'Удалить стикерпак':'Добавить стикерпак')+' · '+pack.stickers.length;
+  $('copyPackLink').hidden=false;
+  $('copyPackLink').onclick=()=>copyMessageValue(stickerPackLink(id)).then(()=>stickerStatus('packPreviewStatus',t('Ссылка скопирована'))).catch(error=>stickerStatus('packPreviewStatus',error.message));
   action.onclick=async()=>{
    if(pack.own&&!confirm(t('Удалить этот стикерпак?')))return;
    action.disabled=true;
@@ -1777,11 +1832,19 @@ async function stickerAction(id,fn){
  stickerStatus(id);
  try{await fn();}catch(err){stickerStatus(id,err.message);}
 }
+function packFromLink(value){
+  try{
+   const url=new URL(value.trim());
+   const id=url.searchParams.get('pack');
+   return url.origin===location.origin&&/^[a-f0-9]{32}$/.test(id||'')?id:null;
+  }catch{return null;}
+}
 function renderPackMessage(parent,text){
- if(!/^stick:[a-f0-9]{32}$/.test(text))return false;
+ const pack=/^stick:[a-f0-9]{32}$/.test(text)?text.slice(6):packFromLink(text);
+ if(!pack)return false;
  const card=document.createElement('div');card.className='pack-card';
  const label=document.createElement('strong');label.textContent=t('Стикерпак');
- const save=actionButton(t('Открыть пак'),()=>openPackPreview(text.slice(6)));save.className='alt';
+ const save=actionButton(t('Открыть пак'),()=>openPackPreview(pack));save.className='alt';
  card.append(label,save);parent.append(card);
  return true;
 }
@@ -1791,35 +1854,31 @@ async function loadStickers(manage=false){
  const current=packs.find(item=>item.id===id);
  if(!manage)$('previewSendPack').hidden=!id;
  $('uploadSticker').hidden=!manage||!current?.own;
- $('sharePack').hidden=!manage||!current;
  if(manage){
-  $('packCode').value=current?'stick:'+current.id:'';
-  const chat=$('sharePackForm').elements.target;
-  const selected=chat.value;
-  chat.replaceChildren(new Option(t('Выберите диалог'),''),...contacts.map(person=>new Option(accountName(person),person.name)));
-  if(contacts.some(item=>item.name===selected))chat.value=selected;
+  $('copyManagedPackLink').hidden=!current;
+  $('copyManagedPackLink').onclick=current?()=>stickerAction('stickStatus',async()=>{await copyMessageValue(stickerPackLink(current.id));stickerStatus('stickStatus',t('Ссылка скопирована'));}):null;
  }
  if(manage&&!id){container.replaceChildren();return;}
  const {stickers}=await api('stickers'+(id?'?pack='+encodeURIComponent(id):''));
  if(select.value!==id)return;
- container.replaceChildren(...stickers.map(({id})=>{
+ container.replaceChildren(...stickers.map(({id:stickerId,mime})=>{
   const tile=document.createElement('div');tile.className='sticker-tile';
-  const image=document.createElement('img');image.alt=t('Стикер');image.src='/api/sticker-image?id='+id;
+  const image=stickerMedia(mime,'/api/sticker-image?id='+stickerId);
   if(manage){
    tile.append(image);
    if(current?.own){
     const remove=document.createElement('button');remove.type='button';remove.className='alt';remove.textContent=t('Удалить');
-    remove.onclick=()=>stickerAction('stickStatus',async()=>{await api('sticker-remove',{id});await loadStickers(true);});
+    remove.onclick=()=>stickerAction('stickStatus',async()=>{await api('sticker-remove',{id:stickerId});await loadStickers(true);});
     tile.append(remove);
    }
   }else{
    const send=document.createElement('button');send.type='button';send.className='alt';send.setAttribute('aria-label',t('Отправить стикер'));
    send.append(image);
    send.onclick=()=>stickerAction('stickerStatus',async()=>{
-    const account=me,response=await fetch('/api/sticker-image?id='+id);
+    const account=me,response=await fetch('/api/sticker-image?id='+stickerId);
     if(!response.ok)throw new Error(t('Стикер недоступен'));
     const blob=await response.blob();
-    await sendAttachment(new File([blob],'sticker',{type:blob.type}),'sticker',target,account);
+    await sendAttachment(new File([blob],'sticker',{type:blob.type}),'sticker',target,account,{pack:id||null});
     stickerDialog.close();refresh();
    });
    tile.append(send);
@@ -1853,7 +1912,7 @@ $('selectStickers').onclick=()=>showExpressiveTab(true);
 $('closeStickers').onclick=()=>stickerDialog.close();
 $('sendPack').onchange=()=>stickerAction('stickerStatus',loadStickers);
 $('stickBot').onclick=()=>{
- stickDialog.showModal();
+ $('addDialog').close();stickDialog.showModal();
  stickerAction('stickStatus',async()=>{await loadPacks();selectPacks($('managePack'));await loadStickers(true);});
 };
 $('closeStick').onclick=()=>stickDialog.close();
@@ -1868,20 +1927,9 @@ $('newPackForm').onsubmit=event=>{
 $('savePackForm').onsubmit=event=>{
  event.preventDefault();const form=event.target;
  stickerAction('stickStatus',async()=>{
-  const result=await api('pack-save',{code:form.elements.code.value});
-  form.reset();await loadPacks();selectPacks($('managePack'),result.id);await loadStickers(true);
-  stickerStatus('stickStatus',t('Пак сохранён.'));
- });
-};
-$('sharePackForm').onsubmit=event=>{
- event.preventDefault();
- const account=me,target=event.target.elements.target.value,id=$('managePack').value;
- if(!target||!id)return;
- stickerAction('stickStatus',async()=>{
-  const text=await encryptFor('stick:'+id,account,target);
-  if(me!==account)throw new Error(t('Аккаунт изменился'));
-  await api(route('send',target),{text});
-  stickDialog.close();choose(target);refresh();
+  const id=packFromLink(form.elements.link.value);
+  if(!id)throw new Error(t('Вставьте ссылку на стикерпак Unicorn Chat'));
+  form.reset();await openPackPreview(id);
  });
 };
 $('stickerFile').onchange=event=>{
@@ -1930,7 +1978,7 @@ topicForm.onsubmit=async event=>{
 };
 const groupDialog=$('groupDialog'), groupForm=$('groupForm');
 $('newGroup').onclick=()=>{
- groupForm.reset();$('groupError').hidden=true;
+ $('addDialog').close();groupForm.reset();$('groupError').hidden=true;
  $('groupMembers').replaceChildren(...contacts.filter(item=>!item.isGroup&&!item.isBot).map(person=>{
   const label=document.createElement('label'), box=document.createElement('input');
   box.type='checkbox';box.name='members';box.value=person.name;
@@ -1978,6 +2026,24 @@ async function shareGroupHistory(messages,own,account,target,stamp){
 games=createUnicornGames({
  api,route,act,
  identity:()=>({account:me,peer,label:selectedContact()?accountName(selectedContact()):peer}),
+});
+const addDialog=$('addDialog'), peopleSearchDialog=$('peopleSearchDialog');
+$('addMenu').onclick=()=>addDialog.showModal();
+$('closeAdd').onclick=()=>addDialog.close();
+$('openPeopleSearch').onclick=()=>{
+ addDialog.close();
+ $('userSearch').reset();$('searchResult').hidden=true;searchGeneration++;
+ peopleSearchDialog.showModal();
+};
+$('closePeopleSearch').onclick=()=>peopleSearchDialog.close();
+community=createUnicornCommunity({
+ api,account:()=>me,
+ openContact:async username=>{
+  const account=me,{person}=await api('contact',{username});
+  if(account!==me)throw new Error(t('Аккаунт изменился'));
+  if(!contacts.some(item=>item.name===person.name))contacts.push(person);
+  choose(person.name);
+ },
 });
 voice=createUnicornCalls({
  api, getDevice, keysFor:target=>api(route('keys',target)),

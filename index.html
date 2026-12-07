@@ -6,11 +6,10 @@
 <main class="shell"><header><strong class="brand"><img src="/app-icons/icon-180.png" alt="">Unicorn Chat</strong><div class="brand-actions"><button id="reloadApp" class="alt tool" type="button" aria-label="Перезагрузить приложение" title="Перезагрузить приложение">⟳</button><button id="install" class="alt" hidden>Установить</button></div></header>
 <p id="error" class="error" role="status" hidden></p><button id="callBrowser" type="button" class="alt" hidden>Открыть в Chrome</button>
 <form id="auth" class="auth" hidden><h1>Войти в чат ✦</h1><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label><label>Имя пользователя<input name="name" autocomplete="username" required minlength="3" maxlength="24"></label><label>Пароль<input name="password" type="password" autocomplete="current-password" required minlength="8" maxlength="128"></label><label id="loginCode" hidden>Код подтверждения<input name="code" autocomplete="one-time-code" maxlength="20"></label><button class="alt" id="resendLogin" type="button" hidden>Отправить код снова</button><button value="login">Войти</button> <button type="button" class="alt" id="cancelAdd" hidden>Отмена</button> <button class="alt" value="register">Создать аккаунт</button></form>
-<section id="workspace" class="workspace" hidden><aside><div class="bar dialogs-bar"><h2>Диалоги</h2><button class="alt" id="newGroup">Новая группа</button></div><form id="userSearch" class="user-search"><input id="contactSearch" type="search" placeholder="@имя_пользователя" aria-label="Поиск по имени пользователя" required><button class="alt">Найти</button></form>
-<div id="searchResult" class="search-result" role="status" hidden></div>
+<section id="workspace" class="workspace" hidden><aside><div class="bar dialogs-bar"><h2>Диалоги</h2><button id="addMenu" class="alt" type="button" aria-label="Добавить" aria-haspopup="dialog">+</button></div>
 <nav id="chatFilters" class="chat-filters" aria-label="Фильтр диалогов">
 <button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button><button type="button" data-filter="archive" aria-pressed="false">Архив</button><span id="chatFolders" hidden></span>
-</nav><div class="contact-list"><button id="stickBot" type="button" class="contact bot-entry"><span class="avatar" aria-hidden="true">✦</span><strong>Stick</strong><small>Стикерпаки</small></button><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
+</nav><div class="contact-list"><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
 <div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="manageGroupTopics" class="alt tool" type="button" title="Подчаты" aria-label="Управление подчатами" hidden>☷</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
 <div id="botChatNotice" class="bot-chat-notice" hidden><span>Текст в этом чате доступен боту и его владельцу.</span><button id="startBot" class="alt" type="button" hidden>Запустить бота</button></div>
 <button id="pinnedMessage" type="button" class="alt pinned-message" hidden></button>
@@ -34,6 +33,7 @@
   <button id="videoJoin" type="button" hidden>Присоединиться</button>
   <div id="videoCallControls" class="video-call-controls" hidden>
    <button id="videoMic" class="alt" type="button" aria-pressed="true">Микрофон</button>
+   <button id="videoNoise" class="alt" type="button" aria-pressed="false">Шумоподавление</button>
    <button id="videoCamera" class="alt" type="button" aria-pressed="false">Камера</button>
    <button id="videoScreen" class="alt" type="button" aria-pressed="false">Показ экрана</button>
   </div>
@@ -41,8 +41,64 @@
  </footer>
 </dialog>
 <button id="notice" class="toast" type="button" hidden></button>
+<dialog id="addDialog" class="add-dialog" aria-labelledby="addTitle">
+ <h2 id="addTitle">Добавить</h2>
+ <div class="add-actions">
+  <button id="openPeopleSearch" class="alt" type="button">Найти пользователя</button>
+  <button id="newGroup" class="alt" type="button">Новая группа</button>
+  <button id="stickBot" class="alt" type="button">Стикерпаки</button>
+  <button id="openBots" class="alt" type="button">Мои боты</button>
+  <button id="openDiscovery" class="alt" type="button">Поиск общения</button>
+  <button id="openModeration" class="alt" type="button" hidden>Управление аккаунтами</button>
+ </div>
+ <button id="closeAdd" class="alt" type="button">Закрыть</button>
+</dialog>
+<dialog id="peopleSearchDialog" aria-labelledby="peopleSearchTitle">
+ <h2 id="peopleSearchTitle">Найти пользователя</h2>
+ <form id="userSearch" class="user-search"><input id="contactSearch" type="search" placeholder="@имя_пользователя" aria-label="Поиск по имени пользователя" autofocus required><button class="alt">Найти</button></form>
+ <div id="searchResult" class="search-result" role="status" hidden></div>
+ <button id="closePeopleSearch" class="alt" type="button">Закрыть</button>
+</dialog>
+<dialog id="discoveryDialog" class="community-dialog" aria-labelledby="discoveryTitle">
+ <h2 id="discoveryTitle">Поиск общения</h2>
+ <form id="discoveryForm" class="community-fields">
+  <small>Анкету увидят другие участники поиска. Её можно скрыть в любой момент.</small>
+  <label>Возраст<input name="age" type="number" min="13" max="120" required></label>
+  <label>Пол<select name="gender" required><option value="">Выберите</option><option value="female">Женский</option><option value="male">Мужской</option><option value="other">Другой</option></select></label>
+  <label>Кого ищете<select name="preference" required><option value="any">Неважно</option><option value="female">Девушек</option><option value="male">Парней</option><option value="other">Другой</option></select></label>
+  <label>Кратко о себе<textarea name="description" rows="2" maxlength="240" required></textarea></label>
+  <label>Интересы<input name="interests" maxlength="160" required></label>
+  <label>Что хотите найти<input name="looking" maxlength="160" placeholder="Например, напарника для игры" required></label>
+  <div class="bar"><button type="submit">Опубликовать анкету</button><button id="hideDiscovery" class="alt" type="button" hidden>Скрыть анкету</button></div>
+ </form>
+ <p id="discoveryStatus" role="status" hidden></p>
+ <div id="discoveryResults" class="community-list"></div>
+ <button id="closeDiscovery" class="alt" type="button">Закрыть</button>
+</dialog>
+<dialog id="moderationDialog" class="community-dialog" aria-labelledby="moderationTitle">
+ <h2 id="moderationTitle">Управление аккаунтами</h2>
+ <p id="moderationStatus" role="status" hidden></p>
+ <form id="moderationSearch" class="user-search"><input id="moderationQuery" type="search" maxlength="40" placeholder="Имя пользователя" required><button class="alt">Найти</button></form>
+ <div id="moderationUsers" class="community-list"></div>
+ <section id="moderationPerson" hidden>
+  <h3 id="moderationPersonName"></h3>
+  <div id="moderationActions" class="add-actions"></div>
+  <details><summary>Ограничения</summary><div id="moderationLimits" class="community-list"></div></details>
+  <details><summary>Роли пользователя</summary><div id="moderationUserRoles" class="community-list"></div></details>
+ </section>
+ <details id="moderationRoleEditor" hidden><summary>Создание и настройка ролей</summary>
+  <form id="moderationRoleForm" class="community-fields">
+   <label>Роль<select id="moderationRoleChoice"></select></label>
+   <label>Название роли<input id="moderationRoleName" maxlength="48" required></label>
+   <div id="moderationRights" class="community-list"></div>
+   <div class="bar"><button type="submit">Сохранить роль</button><button id="removeModerationRole" class="alt" type="button" hidden>Удалить роль</button></div>
+  </form>
+ </details>
+ <details id="moderationAuditBox" hidden><summary>Журнал действий</summary><ul id="moderationAudit"></ul></details>
+ <button id="closeModeration" class="alt" type="button">Закрыть</button>
+</dialog>
 <dialog id="profileDialog" aria-labelledby="profileName"><span id="publicAvatar"></span><h2 id="profileName"></h2>
-<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicPresence" class="contact-presence"></p><p id="publicActivity" class="contact-activity" hidden></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
+<p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicRoles" class="contact-activity" hidden></p><p id="publicPresence" class="contact-presence"></p><p id="publicActivity" class="contact-activity" hidden></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
 <dialog id="topicDialog"><h2>Подчаты · <span id="topicParentTitle"></span></h2>
 <form id="newTopicForm"><label>Название под чата<input name="title" maxlength="60" required></label>
 <p id="topicError" class="settings-status" role="status" hidden></p><button>Добавить подчат</button></form>
@@ -63,7 +119,7 @@
  <header><h2 id="packPreviewTitle">Стикерпак</h2><button id="closePackPreview" type="button" class="alt" aria-label="Закрыть">×</button></header>
  <p id="packPreviewStatus" role="status" hidden></p>
  <div id="packPreviewGrid" class="pack-preview-grid"></div>
- <footer><button id="packPreviewAction" type="button" hidden>Сохранить пак</button></footer>
+ <footer><button id="copyPackLink" class="alt" type="button" hidden>Скопировать ссылку</button><button id="packPreviewAction" type="button" hidden>Сохранить пак</button></footer>
 </dialog>
 <dialog id="botsDialog" class="bots-dialog" aria-labelledby="botsTitle">
 <h2 id="botsTitle">Мои боты</h2>
@@ -88,8 +144,8 @@
 <dialog id="stickDialog"><h2>Stick</h2>
 <details class="sticker-import"><summary>Импорт из Telegram</summary>
 <form id="importStickerFiles"><label>Название пака<input name="title" maxlength="48" required></label>
-<label>Файлы стикеров<input name="files" type="file" accept="image/png,image/jpeg,image/webp,.webp,.png,.jpg,.jpeg" multiple required></label>
-<small>Выберите сохранённые PNG, JPEG или WebP. До 120 файлов, до 512 КБ каждый.</small>
+<label>Файлы стикеров<input name="files" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/webm,.webp,.png,.jpg,.jpeg,.gif,.webm" multiple required></label>
+<small>Выберите PNG, JPEG, WebP, GIF или WebM. До 120 файлов, до 512 КБ каждый.</small>
 <button type="submit">Импортировать файлы</button></form>
 <form id="importStickerLink"><label>Ссылка на пак Telegram<input name="link" autocomplete="off" placeholder="https://t.me/addstickers/…" maxlength="150" required></label>
 <button type="submit">Импортировать по ссылке</button>
@@ -97,12 +153,11 @@
 </details>
 <div id="managePackCards" class="pack-cards" hidden></div>
 <form id="newPackForm"><label>Название нового пака<input name="title" maxlength="48" required></label><button>Создать пак</button></form>
-<form id="savePackForm"><label>Код чужого пака<input name="code" maxlength="38" required></label><button class="alt">Сохранить пак</button></form>
+<form id="savePackForm"><label>Ссылка на стикерпак<input name="link" maxlength="200" required></label><button class="alt">Открыть пак</button></form>
 <p id="stickStatus" class="settings-status" role="status" hidden></p>
 <section><label>Пак <select id="managePack"></select></label><div id="manageItems" class="stickers"></div>
-<label id="uploadSticker" class="upload" hidden>Добавить картинку<input id="stickerFile" type="file" accept="image/png,image/jpeg,image/webp"></label>
-<div id="sharePack" hidden><label>Код пака<input id="packCode" readonly></label>
-<form id="sharePackForm"><label>Поделиться в чате <select name="target" required></select></label><button class="alt">Отправить</button></form></div></section>
+<label id="uploadSticker" class="upload" hidden>Добавить стикер<input id="stickerFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,video/webm"></label>
+<button id="copyManagedPackLink" type="button" class="alt" hidden>Скопировать ссылку на пак</button></section>
 <button id="closeStick" class="alt" type="button">Закрыть</button></dialog>
 <dialog id="editProfileDialog" aria-labelledby="editProfileTitle">
 <h2 id="editProfileTitle">Редактировать профиль</h2>
@@ -126,7 +181,6 @@
 <label>Шестизначный код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
 <label id="legacyCode" hidden>Код из прежнего аутентификатора или резервный код<input name="legacyCode" maxlength="20"></label>
 <button id="securityAction">Включить защиту</button></form></section>
-<button id="openBots" type="button" class="alt">Мои боты</button>
 <button id="editFromSettings" type="button" class="alt">Редактировать профиль</button>
 <section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label></section>
 <section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>
@@ -192,4 +246,4 @@
  <p id="forwardError" class="error" role="status"></p>
  <button id="sendForward" type="submit">Переслать</button>
  <button id="cancelForward" type="button" class="alt">Отмена</button>
-</form></dialog><script src="/i18n.js" defer></script><script src="/secure-chat.js" defer></script><script src="/calls.js" defer></script><script src="/extras.js" defer></script><script src="/voice-notes.js" defer></script><script src="/media.js" defer></script><script src="/client.js" defer></script></html>
+</form></dialog><script src="/i18n.js" defer></script><script src="/secure-chat.js" defer></script><script src="/calls.js" defer></script><script src="/extras.js" defer></script><script src="/voice-notes.js" defer></script><script src="/media.js" defer></script><script src="/community.js" defer></script><script src="/client.js" defer></script></html>

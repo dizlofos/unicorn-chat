@@ -6,7 +6,7 @@ const digest=value=>createHash('sha256').update(value).digest('hex');
 const newToken=()=> 'ucbot_'+randomBytes(32).toString('hex');
 const hexId=()=>randomBytes(16).toString('hex');
 
-export function createBotApi(db,{json,fail,requireUnblocked}){
+export function createBotApi(db,{json,fail,requireUnblocked,checkOwner=()=>{}}){
  db.exec(`
    CREATE TABLE IF NOT EXISTS unicorn_bots(
      account TEXT PRIMARY KEY, owner TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
@@ -29,7 +29,7 @@ export function createBotApi(db,{json,fail,requireUnblocked}){
  const identity=db.prepare('SELECT username,nickname FROM identities WHERE account=?');
  const insert=db.prepare(`INSERT INTO messages(id,sender,recipient,body,created)
    VALUES((SELECT last+1 FROM message_id_sequence WHERE slot=1),?,?,?,?)`);
- const fromToken=db.prepare('SELECT account FROM unicorn_bots WHERE enabled=1 AND token_hash=?');
+ const fromToken=db.prepare('SELECT account,owner FROM unicorn_bots WHERE enabled=1 AND token_hash=?');
  const lookupChat=db.prepare('SELECT member,chat_id FROM unicorn_bot_chats WHERE bot=? AND chat_id=?');
  const recentUpdates=db.prepare(`
    SELECT m.id,m.body,m.created,c.chat_id,i.username,i.nickname
@@ -67,10 +67,13 @@ export function createBotApi(db,{json,fail,requireUnblocked}){
   const token=typeof value==='string'&&value.startsWith('Bearer ')?value.slice(7):'';
   const bot=tokenFormat.test(token)&&fromToken.get(digest(token));
   if(!bot)fail(401,'Недействительный токен бота');
+  checkOwner(bot.owner);
   return bot.account;
  }
  function postUserMessage(member,bot,text){
-  if(!find.get(bot)?.enabled)fail(409,'Бот отключён');
+  const record=find.get(bot);
+  if(!record?.enabled)fail(409,'Бот отключён');
+  checkOwner(record.owner);
   requireText(text);requireUnblocked(member,bot);
   rateLimit('in:'+member+':'+bot,60);
   return transaction(()=>{

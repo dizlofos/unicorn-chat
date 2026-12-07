@@ -1,10 +1,10 @@
 'use strict';
 
 const retryableAudio=error=>['NotReadableError','AbortError'].includes(error?.name);
- window.captureUnicornMicrophone=async isCurrent=>{
+ window.captureUnicornMicrophone=async (isCurrent,noiseSuppression=true)=>{
   const media=navigator.mediaDevices;
   try{
-   return await media.getUserMedia({audio:true});
+   return await media.getUserMedia({audio:{echoCancellation:true,noiseSuppression,autoGainControl:true}});
   }catch(first){
    let error=first;
    if(retryableAudio(first)&&isCurrent()){
@@ -34,6 +34,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
  const names=['mic','camera','screen'];
  let state=null, incoming=null, available=null, pending=false, polling=false, revision=0, ack=0;
  let input=null, camera=null, screen=null, iceConfig=null, cameraHelp='';
+ let noisePreference=localStorage.getItem('unicorn-call-noise')!=='0', changingNoise=false;
  const acquiring=new Set();
 
  function message(text=''){el('videoCallStatus').textContent=text;}
@@ -74,6 +75,11 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   el('videoJoin').disabled=pending;
   el('videoCallControls').hidden=!state;
   el('videoLeave').textContent=t(state?'Выйти из звонка':incoming?'Отклонить':'Закрыть');
+  const mic=trackFor(0), noiseButton=el('videoNoise');
+  const canSuppress=Boolean(mediaDevices?.getSupportedConstraints?.().noiseSuppression&&mic?.applyConstraints);
+  noiseButton.disabled=changingNoise||!canSuppress;
+  noiseButton.setAttribute('aria-pressed',String(canSuppress&&(mic.getSettings?.().noiseSuppression??noisePreference)));
+  noiseButton.title=t(canSuppress?'Шумоподавление':'Шумоподавление недоступно в этом браузере');
   el('videoCamera').disabled=acquiring.has(1);
   el('videoScreen').disabled=!mediaDevices?.getDisplayMedia||acquiring.has(2);
   el('videoScreen').title=t(mediaDevices?.getDisplayMedia?'Показ экрана':'Показ экрана недоступен в этом браузере');
@@ -155,7 +161,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   try{
    await window.unicornNativeAudio?.(true);
    if(stamp!==revision)return;
-   captured=await captureUnicornMicrophone(()=>stamp===revision);
+   captured=await captureUnicornMicrophone(()=>stamp===revision,noisePreference);
    if(stamp!==revision){stop(captured);return;}
    const own=await getDevice();
    const config=await api('call-config');
@@ -370,6 +376,36 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
  el('videoJoin').onclick=()=>enter(incoming);
  el('videoLeave').onclick=()=>end();
  el('videoMinimize').onclick=()=>dialog.close();
+ el('videoNoise').onclick=async()=>{
+  const mic=trackFor(0),stamp=revision;
+  if(!state||!mic||changingNoise)return;
+  changingNoise=true;
+  const enabled=!(mic.getSettings?.().noiseSuppression??noisePreference);
+  controls();
+  try{
+   try{
+    await mic.applyConstraints({...mic.getConstraints?.(),noiseSuppression:{exact:enabled}});
+   }catch(error){
+    if(error.name!=='OverconstrainedError')throw error;
+   }
+   if(stamp!==revision)return;
+   if(mic.getSettings?.().noiseSuppression!==enabled){
+    const replacement=await mediaDevices.getUserMedia({audio:{echoCancellation:true,autoGainControl:true,noiseSuppression:{exact:enabled}}});
+    const next=replacement.getAudioTracks()[0];
+    if(stamp!==revision){stop(replacement);return;}
+    if(!next||(next.getSettings?.().noiseSuppression??enabled)!==enabled){
+     stop(replacement);throw new Error('Noise suppression unavailable');
+    }
+    const previous=input;
+    next.enabled=mic.enabled;
+    input=replacement;
+    syncMedia();
+    stop(previous);
+   }
+   noisePreference=enabled;localStorage.setItem('unicorn-call-noise',enabled?'1':'0');
+  }catch{if(stamp===revision)message(t('Не удалось изменить шумоподавление'));}
+  finally{changingNoise=false;controls();}
+ };
  el('videoMic').onclick=()=>{const track=trackFor(0);if(track){track.enabled=!track.enabled;syncMedia();}};
  el('videoCamera').onclick=()=>toggleVideo(1);
  el('videoCameraBrowser').onclick=async()=>{

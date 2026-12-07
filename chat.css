@@ -389,3 +389,32 @@ button.voice-note-play { flex:0 0 42px; width:42px; height:42px; padding:0; bord
 .bot-list-row .bar { flex-wrap:wrap }
 .bot-list:not(:empty) { margin-bottom:12px }
 #newBotToken { display:block; width:100%; margin:7px 0 }
+
+#addMenu { min-width:42px; min-height:40px; font-size:1.55rem; line-height:1 }
+.add-dialog { width:min(360px,92vw) }
+.add-actions { display:grid; gap:5px; margin:8px 0 12px }
+.add-actions > button { text-align:start }
+.community-dialog { width:min(620px,95vw) }
+.community-fields,.community-list { display:grid; gap:7px; margin-block:8px }
+.community-fields textarea,.community-fields select { width:100%; display:block; margin-top:4px }
+.community-fields textarea { resize:vertical }
+.community-fields .bar { flex-wrap:wrap }
+.community-list > label { display:flex; gap:6px; align-items:start; text-align:start }
+.discovery-card { padding:9px; border:1px solid var(--border); border-radius:12px; overflow-wrap:anywhere }
+.discovery-card p { margin:5px 0; color:var(--muted) }
+.community-dialog summary { cursor:pointer; padding:6px 0 }
+#moderationAudit { max-height:190px; overflow:auto }
+.pack-preview footer { gap:8px; flex-wrap:wrap }
+.pack-preview-grid video { display:block; width:100%; aspect-ratio:1; object-fit:contain; border-radius:8px; background:var(--panel-soft) }
+.sticker-tile video { display:block; width:57px; height:57px; object-fit:contain; margin:auto }
+button.sticker-pack-trigger { padding:0; border:0; background:transparent }
+button.sticker-pack-trigger:hover:not(:disabled) { background:transparent }
+.bubble.bare-message { background:transparent; box-shadow:none; border:0; padding-block:0 }
+.bubble.bare-message.message-chosen,.bubble.bare-message.message-highlight { outline:2px solid var(--accent) }
+.bubble.bare-message .message-tools > small { display:none }
+.emoji-message .cipher-content,.emoji-message { font-size:clamp(2rem,7vw,2.7rem); line-height:1.18 }
+.direct-message .message-tools,.group-message.mine .message-tools { justify-content:flex-end }
+.group-message .message-tools .group-message-author { order:-1 }
+.group-message .group-message-author .avatar { width:28px; height:28px; flex-basis:28px }
+.bubble .message-more { opacity:.48 }
+.bubble:hover .message-more,.bubble:focus-within .message-more { opacity:1 }

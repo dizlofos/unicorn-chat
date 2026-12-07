@@ -1,6 +1,8 @@
 import {games as gameKinds,initial as initialGame,move as gameMove,present as presentGame} from './mini-games.mjs';
 import http from 'node:http';
 import {createBotApi} from './bot-api.mjs';
+import {createModeration} from './moderation.mjs';
+import {createDiscovery} from './discovery.mjs';
 import {telegramImportAvailable,telegramPackName,telegramStickers,stickerImportLimit,stickerImportBytes,stickerFileLimit} from './telegram-stickers.mjs';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
@@ -111,9 +113,11 @@ const isGlobalOwner=name=>{
 const isGroupOwner=(name,room)=>isGlobalOwner(name)||!!db.prepare('SELECT 1 FROM groups_chat WHERE id=? AND owner=?')
   .get(Number(room.slice(1)),name);
 function publicProfile(name){
-  return db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(b.bio,'') AS bio,
+  const person=db.prepare(`SELECT i.account AS name,i.username,i.nickname,p.avatar IS NOT NULL AS avatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=i.account) AS isOwner,COALESCE(b.bio,'') AS bio,
     EXISTS(SELECT 1 FROM unicorn_bots u WHERE u.account=i.account) AS isBot
     FROM identities i LEFT JOIN profiles p ON p.name=i.account LEFT JOIN profile_bios b ON b.account=i.account WHERE i.account=?`).get(name);
+  if(person)person.roles=db.prepare('SELECT r.name FROM moderation_roles r JOIN moderation_members m ON m.role=r.id WHERE m.account=? ORDER BY r.name').all(name).map(row=>row.name);
+  return person;
 }
 function knows(me,target){
   const current=callFor(me);
@@ -252,6 +256,11 @@ function secondFactor(name,settings,code){
   db.prepare('UPDATE profiles SET recovery=? WHERE name=?').run(JSON.stringify(codes),name);
   return true;
 }
+function stickerType(file){
+  if(['GIF87a','GIF89a'].includes(file.toString('ascii',0,6)))return 'image/gif';
+  if(file.subarray(0,4).equals(Buffer.from('1a45dfa3','hex'))&&file.subarray(0,128).includes(Buffer.from('webm')))return 'video/webm';
+  return avatarType(file);
+}
 function avatarType(file){
   if(file.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'image/png';
   if(file.subarray(0,3).equals(Buffer.from('ffd8ff','hex')))return 'image/jpeg';
@@ -270,6 +279,7 @@ const publicFiles=new Map([
   ['/media.js', ['media.js','text/javascript; charset=utf-8']],
   ['/chat.css', ['chat.css','text/css; charset=utf-8']],
   ['/extras.js', ['extras.js','text/javascript; charset=utf-8']],
+  ['/community.js', ['community.js','text/javascript; charset=utf-8']],
   ['/downloads/UnicornChat.exe', ['downloads/UnicornChat.exe','application/octet-stream']],
   ['/downloads/unicorn-bot-example.mjs', ['examples/unicorn-bot-example.mjs','application/octet-stream']],
   ...[180,192,512].map(size=>['/app-icons/icon-'+size+'.png',['app-icons/icon-'+size+'.png','image/png']]),
@@ -312,14 +322,28 @@ const isGroup=peer=>typeof peer==='string'&&/^#[1-9]\d{0,14}$/.test(peer);
 const member=(room,name)=>db.prepare('SELECT 1 FROM group_members WHERE room=? AND name=?').get(room,name);
 const roomFor=id=>'#'+id;
 const canRead=(message,me)=>message&&message.id>(chatSetting(me,message.recipient===me?message.sender:message.recipient)?.cleared||0)&&(message.sender===me||message.recipient===me||(isGroup(message.recipient)&&member(message.recipient,me)));
+const hasDirectContact=(me,peer)=>!!db.prepare(`SELECT 1 FROM contacts WHERE owner=? AND target=?
+  UNION ALL SELECT 1 FROM messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) LIMIT 1`).get(me,peer,me,peer,peer,me);
 function pair(me,peer){
   if(isGroup(peer)){
     if(!member(peer,me))fail(404,'Группа не найдена');
     return;
   }
-  if(typeof peer!=='string'||peer===me||!db.prepare('SELECT 1 FROM users WHERE name=?').get(peer)||!knows(me,peer))fail(404,'Собеседник не найден');
+  if(typeof peer!=='string'||peer===me||!db.prepare('SELECT 1 FROM users WHERE name=?').get(peer)||moderation.isRemoved(peer)||!knows(me,peer))fail(404,'Собеседник не найден');
 }
-const botApi=createBotApi(db,{json,fail,requireUnblocked});
+function closeModeratedConnections(account){
+  for(const call of videoCalls.values()){
+    if(!call.group&&call.people.includes(account))videoCalls.delete(call.id);
+    else if(call.joined.has(account))removeVideoParticipant(call,account);
+  }
+  for(const call of calls.values())if(call.caller===account||call.callee===account)calls.delete(call.id);
+  activities.delete(account);mobileActivities.delete(account);
+}
+const moderation=createModeration(db,{json,fail,isOwner:isGlobalOwner,profile:publicProfile,closeConnections:closeModeratedConnections});
+const discovery=createDiscovery(db,{json,fail,blocked:blockedBetween,isRemoved:moderation.isRemoved});
+const botApi=createBotApi(db,{json,fail,requireUnblocked,checkOwner:owner=>{
+  moderation.checkLogin(owner);moderation.check(owner,'bots');
+}});
 http.createServer(async(req,res)=>{
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Cache-Control','no-store');
@@ -384,6 +408,7 @@ http.createServer(async(req,res)=>{
           db.exec('COMMIT');
         }catch(error){db.exec('ROLLBACK');throw error;}
       }else if(!user||!timingSafeEqual(hash,user.hash))fail(401,'Неверное имя или пароль');
+      moderation.checkLogin(name);
       const email=emailFactor(name), settings=profile(name);
       if(email){
         if(!code){
@@ -413,6 +438,7 @@ http.createServer(async(req,res)=>{
     }
     if(!me)return reply({error:'Войдите в аккаунт',sessionRequired:true},401);
     assignBootstrapOwners();
+    moderation.checkLogin(me);
     const authNow=Date.now();
     const renew=session.expires-authNow<sessionLifetime*0.75;
     if(renew)db.prepare('UPDATE sessions SET expires=? WHERE token=?').run(authNow+sessionLifetime,token);
@@ -470,7 +496,9 @@ http.createServer(async(req,res)=>{
         WHERE d.device=? AND s.expires>? LIMIT 1`).get(device,Date.now());
       res.setHeader('Set-Cookie',[cookie('session',next?.token||'',next?sessionCookieAge:0),cookie('device',device||'',next?deviceCookieAge:0)]);return reply({clearDevice:!next});
     }
-    if(p==='/api/bots')return await botApi.manage(req,me,reply);
+    if(p==='/api/moderation')return await moderation.route(req,url,me,reply);
+    if(p==='/api/discovery')return await discovery.route(req,me,reply,()=>moderation.check(me,'discovery'));
+    if(p==='/api/bots'){moderation.check(me,'bots');return await botApi.manage(req,me,reply);}
     if(!post&&p==='/api/call-config')return reply({iceServers:iceServers(me)});
     if(p==='/api/video-calls'&&(req.method==='GET'||post)){
       if(!post){
@@ -500,9 +528,11 @@ http.createServer(async(req,res)=>{
         if(!keyId(key)||!db.prepare('SELECT 1 FROM device_keys WHERE id=? AND name=?').get(key,me))
           fail(400,'Ключ этого устройства ещё не зарегистрирован');
         if(id&&(!call||!videoAllowed(call,me)))fail(404,'Звонок завершён');
+        moderation.check(me,(call?.group||isGroup(chat))?'group_calls':'private_calls');
         if(!call){
           pair(me,chat);
           if(botApi.find(chat))fail(400,'Звонки с ботами недоступны');
+          if(!isGroup(chat))moderation.check(chat,'private_calls');
           if(!isGroup(chat))requireUnblocked(me,chat);
           const group=isGroup(chat);
           call=[...videoCalls.values()].find(entry=>group?entry.group&&entry.chat===chat:
@@ -562,6 +592,7 @@ http.createServer(async(req,res)=>{
           if(typeof peer!=='string'||isGroup(peer))fail(400,'Звонки доступны в личных диалогах');
           pair(me,peer);
           if(botApi.find(peer))fail(400,'Звонки с ботами недоступны');
+          moderation.check(me,'private_calls');moderation.check(peer,'private_calls');
           requireUnblocked(me,peer);
           if(!validEnvelope(signal,82000))fail(400,'Некорректный сигнал звонка');
           if(calls.size>=1000||callFor(me)||callFor(peer))fail(409,'Один из участников уже занят звонком');
@@ -596,6 +627,7 @@ http.createServer(async(req,res)=>{
       return reply({id});
     }
     if(post&&p==='/api/groups'){
+      moderation.check(me,'groups');
       const {title,members}=await json(req);
       const label=typeof title==='string'?title.trim():'';
       if(!label||label.length>60||!Array.isArray(members)||members.length>30)fail(400,'Введите название и выберите до 30 участников');
@@ -620,10 +652,11 @@ http.createServer(async(req,res)=>{
       return reply({room});
     }
     if(!post&&p==='/api/search'){
+      moderation.check(me,'search');
       const term=(url.searchParams.get('username')||'').trim().replace(/^@/,'')
         .replace(/[^-_a-zA-Z0-9а-яА-ЯёЁ]/g,'').slice(0,24);
       if(term.length<2)return reply({person:null,people:[]});
-      const matches=db.prepare("SELECT account,username FROM identities WHERE account<>? AND username LIKE ? ORDER BY CASE WHEN username=? THEN 0 WHEN username LIKE ? THEN 1 ELSE 2 END,username LIMIT 8")
+      const matches=db.prepare("SELECT account,username FROM identities WHERE account<>? AND username LIKE ? AND NOT EXISTS(SELECT 1 FROM moderation_deleted d WHERE d.account=identities.account) ORDER BY CASE WHEN username=? THEN 0 WHEN username LIKE ? THEN 1 ELSE 2 END,username LIMIT 8")
         .all(me,'%'+term+'%',term,term+'%');
       const people=matches.map(match=>{
         const person=publicProfile(match.account);
@@ -641,6 +674,7 @@ http.createServer(async(req,res)=>{
     }
     if(post&&p==='/api/desktop-activity'){
       const {name}=await json(req);
+      if(name)moderation.check(me,'desktop');
       if(name===''){if(activities.get(me)?.token===token)activities.delete(me);return reply({});}
       if(!activityNames.has(name))fail(400,'Неизвестная активность');
       const now=Date.now();
@@ -655,6 +689,7 @@ http.createServer(async(req,res)=>{
       }
       const {name}=await json(req);
       if(name===''){mobileActivities.delete(me);return reply({name,expires:0});}
+      moderation.check(me,'mobile');
       if(!activityNames.has(name))fail(400,'Неизвестная активность');
       const now=Date.now(), expires=now+3600000;
       for(const [account,entry] of mobileActivities)if(entry.expires<=now)mobileActivities.delete(account);
@@ -663,19 +698,21 @@ http.createServer(async(req,res)=>{
     }
     if(!post&&p==='/api/profile'){
       const target=url.searchParams.get('name')||me;
-      const person=knows(me,target)&&publicProfile(target);
+      const person=!moderation.isRemoved(target)&&knows(me,target)&&publicProfile(target);
       if(!person)fail(404,'Профиль не найден');
       return reply({person:{...person,...presenceFor(target),activity:activityFor(me,target)},...(target===me?{usernameChangeAt:identity(me).changed+renamePeriod}:{})});
     }
     if(post&&p==='/api/contact'){
       const {username}=await json(req);
       const match=typeof username==='string'&&db.prepare('SELECT account FROM identities WHERE username=?').get(username);
-      if(!match||match.account===me)fail(404,'Аккаунт не найден');
+      if(!match||match.account===me||moderation.isRemoved(match.account))fail(404,'Аккаунт не найден');
+      if(!hasDirectContact(me,match.account))moderation.check(me,'contacts');
       db.prepare('INSERT OR IGNORE INTO contacts VALUES(?,?)').run(me,match.account);
       db.prepare('UPDATE chat_settings SET deleted=0 WHERE owner=? AND peer=?').run(me,match.account);
       return reply({person:{...publicProfile(match.account),...presenceFor(match.account)}});
     }
     if(post&&p==='/api/profile'){
+      moderation.check(me,'profile');
       const {username,nickname,bio}=await json(req), now=Date.now();
       const display=typeof nickname==='string'?nickname.trim():'';
       if(!validUsername(username)||!display||display.length>48||/[\x00-\x1f\x7f]/.test(display))fail(400,'Имя пользователя: 3–24 символа. Ник: 1–48 символов.');
@@ -701,6 +738,7 @@ http.createServer(async(req,res)=>{
       pair(me,target);
       const group=isGroup(target);
       const setting=chatSetting(me,target);
+      if(action==='delete-group'||action==='clear-all')moderation.check(me,'delete_messages');
       if(action==='leave'||action==='delete-group'){
         if(!group)fail(400,'Выберите группу');
         const room=db.prepare('SELECT owner,parent_room FROM groups_chat WHERE id=?').get(Number(target.slice(1)));
@@ -786,8 +824,9 @@ http.createServer(async(req,res)=>{
         FROM group_members gm JOIN groups_chat g ON gm.room='#'||g.id
         LEFT JOIN chat_reads r ON r.account=? AND r.peer=gm.room LEFT JOIN chat_settings s ON s.owner=gm.name AND s.peer=gm.room WHERE gm.name=?`).all(me,me,me);
       const mine=profile(me);
-      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me)},now,people:[...people,...rooms].map(person=>{
+      return reply({me,self:{...publicProfile(me),...presenceFor(me),isOwner:isGlobalOwner(me),canModerate:moderation.rights(me).length>0},now,people:[...people,...rooms].map(person=>{
         if(!person.isGroup){
+          if(moderation.isRemoved(person.name))return null;
           person.activity=activityFor(me,person.name);
           person.isBot=!!botApi.find(person.name);
         }
@@ -801,11 +840,12 @@ http.createServer(async(req,res)=>{
     }
     if(!post&&p==='/api/avatar'){
       const target=url.searchParams.get('name');
-      const image=target&&knows(me,target)&&db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(target);
+      const image=target&&!moderation.isRemoved(target)&&knows(me,target)&&db.prepare('SELECT avatar,mime FROM profiles WHERE name=?').get(target);
       if(!image?.avatar)fail(404,'Аватар отсутствует');
       res.writeHead(200,{'Content-Type':image.mime});return res.end(image.avatar);
     }
     if(post&&p==='/api/avatar'){
+      moderation.check(me,'avatar');
       const file=await body(req,1024*1024), mime=file.length?avatarType(file):null;
       db.prepare(`INSERT INTO profiles(name,avatar,mime) VALUES(?,?,?) ON CONFLICT(name)
         DO UPDATE SET avatar=excluded.avatar,mime=excluded.mime`).run(me,file.length?file:null,mime);
@@ -860,6 +900,7 @@ http.createServer(async(req,res)=>{
         FROM messages m WHERE ${inbox} AND m.id>? ORDER BY m.id LIMIT 30`).all(me,me,me,me,cursor)});
     }
     if(post&&p==='/api/pack-import'){
+      moderation.check(me,'pack_import');
       const input=await json(req,Math.ceil(stickerImportBytes/3)*4+12000);
       let title, files, converted=0, skipped=0;
       if(typeof input.link==='string'){
@@ -872,14 +913,14 @@ http.createServer(async(req,res)=>{
         if(!Array.isArray(input.files)||!input.files.length||input.files.length>stickerImportLimit)fail(400,'Выберите от 1 до 120 стикеров');
         files=input.files.map(value=>{
           if(typeof value!=='string'||value.length>Math.ceil(stickerFileLimit/3)*4||!/^[A-Za-z0-9+/]+={0,2}$/.test(value))
-            fail(400,'Допустимы PNG, JPEG и WebP до 512 КБ');
+            fail(400,'Допустимы PNG, JPEG, WebP, GIF и WebM до 512 КБ');
           return Buffer.from(value,'base64');
         });
       }
       if(!files.length)fail(400,'В паке нет изображений, которые можно импортировать');
       if(files.some(file=>!file.length||file.length>stickerFileLimit)||files.reduce((sum,file)=>sum+file.length,0)>stickerImportBytes)
         fail(413,'Пак превышает 20 МБ или содержит файл больше 512 КБ');
-      const images=files.map(image=>({image,mime:avatarType(image)}));
+      const images=files.map(image=>({image,mime:stickerType(image)}));
       if(db.prepare('SELECT COUNT(*) AS n FROM sticker_packs WHERE owner=?').get(me).n>=10)fail(413,'Можно создать до 10 паков');
       const id=randomBytes(16).toString('hex');
       db.exec('BEGIN');
@@ -896,7 +937,7 @@ http.createServer(async(req,res)=>{
       const id=url.searchParams.get('id');
       const pack=packId(id)&&db.prepare('SELECT id,title,owner FROM sticker_packs WHERE id=?').get(id);
       if(!pack)fail(404,'Стикерпак не найден');
-      const stickers=db.prepare('SELECT sticker AS id FROM sticker_pack_items WHERE pack=? ORDER BY sticker DESC').all(id);
+      const stickers=db.prepare('SELECT p.sticker AS id,s.mime FROM sticker_pack_items p JOIN stickers s ON s.id=p.sticker WHERE p.pack=? ORDER BY p.sticker DESC').all(id);
       return reply({id,title:pack.title,own:pack.owner===me,saved:!!accessiblePack(me,id),stickers});
     }
     if(!post&&p==='/api/pack-preview-image'){
@@ -911,6 +952,7 @@ http.createServer(async(req,res)=>{
       const {id}=await json(req);
       const pack=packId(id)&&accessiblePack(me,id);
       if(!pack)fail(404,'Стикерпак не найден');
+      if(pack.own)moderation.check(me,'packs');
       if(!pack.own){
         db.prepare('DELETE FROM saved_sticker_packs WHERE account=? AND pack=?').run(me,id);
         return reply({});
@@ -932,6 +974,7 @@ http.createServer(async(req,res)=>{
       return reply({packs,telegramImportAvailable});
     }
     if(post&&p==='/api/packs'){
+      moderation.check(me,'packs');
       const {title}=await json(req);
       const label=typeof title==='string'?title.trim():'';
       if(!label||label.length>48)fail(400,'Введите название до 48 символов');
@@ -941,6 +984,7 @@ http.createServer(async(req,res)=>{
       return reply({id,title:label});
     }
     if(post&&p==='/api/pack-save'){
+      moderation.check(me,'pack_save');
       const {code}=await json(req);
       const id=typeof code==='string'?code.trim().replace(/^stick:/,''):'';
       const pack=packId(id)&&db.prepare('SELECT id,title,owner FROM sticker_packs WHERE id=?').get(id);
@@ -954,16 +998,17 @@ http.createServer(async(req,res)=>{
     if(!post&&p==='/api/stickers'){
       const pack=url.searchParams.get('pack');
       if(pack&&!accessiblePack(me,pack))fail(404,'Стикерпак не найден');
-      const stickers=pack?db.prepare('SELECT sticker AS id FROM sticker_pack_items WHERE pack=? ORDER BY sticker DESC').all(pack)
-        :db.prepare('SELECT s.id FROM stickers s WHERE s.owner=? AND NOT EXISTS(SELECT 1 FROM sticker_pack_items i WHERE i.sticker=s.id) ORDER BY s.id DESC').all(me);
+      const stickers=pack?db.prepare('SELECT p.sticker AS id,s.mime FROM sticker_pack_items p JOIN stickers s ON s.id=p.sticker WHERE p.pack=? ORDER BY p.sticker DESC').all(pack)
+        :db.prepare('SELECT s.id,s.mime FROM stickers s WHERE s.owner=? AND NOT EXISTS(SELECT 1 FROM sticker_pack_items i WHERE i.sticker=s.id) ORDER BY s.id DESC').all(me);
       return reply({stickers});
     }
     if(post&&p==='/api/stickers'){
+      moderation.check(me,'packs');
       const pack=url.searchParams.get('pack');
       if(!pack||!accessiblePack(me,pack)?.own)fail(403,'Создайте собственный пак в Stick');
       const file=await body(req,512*1024);
       if(db.prepare('SELECT COUNT(*) AS n FROM sticker_pack_items WHERE pack=?').get(pack).n>=32)fail(413,'В паке может быть до 32 стикеров');
-      const mime=avatarType(file);
+      const mime=stickerType(file);
       db.exec('BEGIN');
       try{
         const result=db.prepare('INSERT INTO stickers(owner,image,mime) VALUES(?,?,?)').run(me,file,mime);
@@ -973,6 +1018,7 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(post&&p==='/api/sticker-remove'){
+      moderation.check(me,'packs');
       const {id}=await json(req);
       if(!Number.isSafeInteger(id))fail(400,'Некорректный стикер');
       db.exec('BEGIN');
@@ -1021,6 +1067,7 @@ http.createServer(async(req,res)=>{
     const bot=group?null:botApi.find(peer);
     if(post&&p==='/api/bot-send'){
       if(!bot)fail(400,'Выберите чат с ботом');
+      moderation.check(me,'bot');
       const {text}=await json(req);
       touchPresence.run(me,Date.now());
       return reply(botApi.postUserMessage(me,peer,text));
@@ -1028,7 +1075,9 @@ http.createServer(async(req,res)=>{
     if(bot&&(p==='/api/keys'||post&&['/api/send','/api/upload','/api/game','/api/edit-message'].includes(p)))
       fail(400,'В чате с ботом можно отправлять только текст');
     if(post&&!group&&['/api/send','/api/upload','/api/game','/api/react-message'].includes(p))requireUnblocked(me,peer);
+    if(post&&!group&&['/api/send','/api/upload'].includes(p)&&!hasDirectContact(me,peer))moderation.check(me,'contacts');
     if(post&&(p==='/api/react-message'||p==='/api/pin-message')){
+      moderation.check(me,p==='/api/react-message'?'reactions':'pins');
       const {id,emoji,pinned}=await json(req);
       if(!Number.isSafeInteger(id)||id<1)fail(400,'Некорректное сообщение');
       if(!db.prepare('SELECT 1 FROM messages WHERE id=? AND '+inChat).get(id,...chatArgs))
@@ -1065,6 +1114,7 @@ http.createServer(async(req,res)=>{
       return reply({users,keys:keys.map(row=>({id:row.id,name:row.name,publicKey:JSON.parse(row.public_key)}))});
     }
     if(post&&p==='/api/group-topics'){
+      moderation.check(me,'topics');
       const {parent,title}=await json(req);
       const label=typeof title==='string'?title.trim():'';
       const parentRoom=isGroup(parent)&&db.prepare('SELECT id FROM groups_chat WHERE id=?').get(Number(parent.slice(1)));
@@ -1086,6 +1136,7 @@ http.createServer(async(req,res)=>{
       return reply({room});
     }
     if(post&&p==='/api/group-topic-delete'){
+      moderation.check(me,'topics');
       const topic=db.prepare('SELECT id,parent_room FROM groups_chat WHERE id=?').get(Number(peer.slice(1)));
       if(!topic?.parent_room||!isGroupOwner(me,topic.parent_room))fail(404,'Подчат не найден');
       const ids=db.prepare('SELECT id FROM messages WHERE recipient=?').all(peer).map(row=>row.id);
@@ -1127,7 +1178,7 @@ http.createServer(async(req,res)=>{
     }
     if(!post&&(p==='/api/chat'||p==='/api/media')){
       const media=p==='/api/media';
-      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=messages.sender) AS senderOwner,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
+      const fields='SELECT id,sender,body,filename,created,(SELECT nickname FROM identities WHERE account=messages.sender) AS senderNick,EXISTS(SELECT 1 FROM profiles p WHERE p.name=messages.sender AND p.avatar IS NOT NULL) AS senderAvatar,EXISTS(SELECT 1 FROM global_owners o WHERE o.account=messages.sender) AS senderOwner,(SELECT edited FROM message_edits WHERE message=messages.id) AS edited,(SELECT kind FROM encrypted_attachments WHERE message=messages.id) AS encryptedAttachment,EXISTS(SELECT 1 FROM sticker_messages WHERE message=messages.id) AS sticker FROM messages WHERE ';
       const order=' ORDER BY id DESC LIMIT 100';
       const before=Number(url.searchParams.get('before'))||Number.MAX_SAFE_INTEGER;
       const selection=" AND id<? AND (filename IS NOT NULL OR EXISTS(SELECT 1 FROM encrypted_attachments e WHERE e.message=messages.id AND e.kind<>'sticker')) ORDER BY id DESC LIMIT 25";
@@ -1175,6 +1226,7 @@ http.createServer(async(req,res)=>{
       return reply({messages,game,latest,pinned,readByPeer});
     }
     if(post&&p==='/api/send'){
+      moderation.check(me,group?'group':'private');
       touchPresence.run(me,Date.now());
       const {text}=await json(req,86000);
       if(!validEnvelope(text,82000))fail(400,'Обновите клиент. Сообщения отправляются только с шифрованием');
@@ -1190,6 +1242,9 @@ http.createServer(async(req,res)=>{
     if(post&&p==='/api/upload'){
       touchPresence.run(me,Date.now());
       const kind=url.searchParams.get('kind');
+      moderation.check(me,group?'group':'private');
+      const uploadPermission={file:'files',pdf:'files',image:'photos',video:'videos',music:'music',voice:'voice',circle:'circles',sticker:'stickers'};
+      if(Object.hasOwn(uploadPermission,kind))moderation.check(me,uploadPermission[kind]);
       if(!['file','sticker','voice','circle','image','music','pdf','video'].includes(kind))fail(400,'Обновите клиент. Вложения отправляются только с шифрованием');
       const file=await body(req,kind==='sticker'?1024*1024:kind==='voice'?7*1024*1024:['image','video'].includes(kind)?48*1024*1024:16*1024*1024);
       const encoded=file.toString('utf8');
@@ -1207,6 +1262,7 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(post&&p==='/api/game'){
+      moderation.check(me,'games');
       if(group)fail(400,'Игра открывается в личном диалоге');
       const {action,kind,id,move}=await json(req);
       const game=currentGame(me,peer);
@@ -1226,6 +1282,7 @@ http.createServer(async(req,res)=>{
       return reply({game:presentGame(currentGame(me,peer),me)});
     }
     if(post&&(p==='/api/edit-message'||p==='/api/delete-message')){
+      moderation.check(me,p==='/api/edit-message'?'edit':'delete_messages');
       const {id,text,ids}=await json(req,86000);
       const edit=p==='/api/edit-message';
       const selected=edit||ids===undefined?[id]:ids;
