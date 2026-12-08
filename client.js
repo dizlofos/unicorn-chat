@@ -481,6 +481,7 @@ function showDialogMenu(person,anchor,x,y){
  });
  add('◇','Очистить историю',()=>openClearHistory(person));
  if(person.isGroup){
+  add('✦','Боты группы',()=>openGroupBots(person.name));
   add('↪',person.parent?'Покинуть подчат':'Покинуть группу',confirmAction('leave','Покинуть этот чат?'),true);
   if(person.owner===me)add('×',person.parent?'Удалить подчат':'Удалить группу',
    confirmAction('delete-group','Удалить этот чат и его подчаты у всех участников?'),true);
@@ -562,6 +563,7 @@ function renderContacts(){
  $('pinDialog').setAttribute('aria-pressed',String(pinned.has(peer)));
  $('openMedia').hidden=!peer||selectedBot;
  const group=selectedContact();
+ $('openGroupBots').hidden=!group?.isGroup;
  $('manageGroupTopics').hidden=!group?.isGroup||!(selfProfile?.isOwner||group.owner===me);
  voice?.updateButton();
  if(selectedBot)$('voiceNoteButton').hidden=true;
@@ -2198,6 +2200,52 @@ topicForm.onsubmit=async event=>{
   topicForm.reset();topicDialog.close();await refresh();choose(room);
  }catch(error){$('topicError').textContent=error.message;$('topicError').hidden=false;}
 };
+const groupBotsDialog=$('groupBotsDialog'), groupBotForm=$('groupBotForm');
+let groupBotsTarget='', groupBotsBusy=false;
+function groupBotStatus(message=''){
+ const output=$('groupBotStatus');output.textContent=message;output.hidden=!message;
+}
+function renderGroupBots({bots,canManage}){
+ groupBotForm.hidden=!canManage;
+ const list=$('groupBotsList');
+ list.replaceChildren(...bots.map(bot=>{
+  const row=document.createElement('li');
+  row.append(bot.nickname+' (@'+bot.username+') ');
+  if(canManage){
+   const remove=actionButton(t('Удалить'),()=>changeGroupBot('remove',bot.username));
+   remove.className='alt';row.append(remove);
+  }
+  return row;
+ }));
+ $('noGroupBots').hidden=bots.length>0;
+}
+async function openGroupBots(target){
+ if(groupBotsBusy||groupBotsDialog.open)return;
+ groupBotsBusy=true;
+ const account=me;
+ try{
+  const result=await api(route('group-bots',target));
+  if(me!==account)return;
+  groupBotsTarget=target;groupBotForm.reset();groupBotStatus();
+  renderGroupBots(result);groupBotsDialog.showModal();
+ }catch(error){status(error.message);}
+ finally{groupBotsBusy=false;}
+}
+async function changeGroupBot(action,username){
+ if(groupBotsBusy)return;
+ groupBotsBusy=true;groupBotStatus();
+ try{
+  const result=await api(route('group-bots',groupBotsTarget),{action,username});
+  if(groupBotsDialog.open){renderGroupBots(result);groupBotForm.reset();}
+ }catch(error){groupBotStatus(error.message);}
+ finally{groupBotsBusy=false;}
+}
+$('openGroupBots').onclick=()=>openGroupBots(peer);
+groupBotForm.onsubmit=event=>{
+ event.preventDefault();changeGroupBot('add',groupBotForm.elements.username.value);
+};
+$('closeGroupBots').onclick=()=>groupBotsDialog.close();
+
 const groupDialog=$('groupDialog'), groupForm=$('groupForm');
 $('newGroup').onclick=()=>{
  $('addDialog').close();groupForm.reset();$('groupError').hidden=true;

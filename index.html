@@ -10,7 +10,7 @@
 <nav id="chatFilters" class="chat-filters" aria-label="Фильтр диалогов">
 <button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button><button type="button" data-filter="archive" aria-pressed="false">Архив</button><span id="chatFolders" hidden></span>
 </nav><div class="contact-list"><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" type="button" class="alt settings-icon-button" aria-label="Настройки" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--panel-soft)"/><circle cx="15" cy="12" r="2" fill="var(--panel-soft)"/><circle cx="9" cy="18" r="2" fill="var(--panel-soft)"/></svg></button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
-<div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="manageGroupTopics" class="alt tool" type="button" title="Подчаты" aria-label="Управление подчатами" hidden>☷</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
+<div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="openGroupBots" class="alt tool" type="button" title="Боты группы" aria-label="Боты группы" hidden>✦</button><button id="manageGroupTopics" class="alt tool" type="button" title="Подчаты" aria-label="Управление подчатами" hidden>☷</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
 <div id="botChatNotice" class="bot-chat-notice" hidden><span>Текст в этом чате доступен боту и его владельцу.</span><button id="startBot" class="alt" type="button" hidden>Запустить бота</button></div>
 <button id="pinnedMessage" type="button" class="alt pinned-message" hidden></button>
 <div id="selectionBar" class="selection-bar" hidden>
@@ -99,6 +99,15 @@
 </dialog>
 <dialog id="profileDialog" aria-labelledby="profileName"><span id="publicAvatar"></span><h2 id="profileName"></h2>
 <p>Имя пользователя <strong id="publicUsername"></strong></p><p id="creatorProfileBadge" class="creator-badge creator-profile-badge" hidden>Создатель</p><p id="publicBio" class="profile-bio" hidden></p><p id="publicRoles" class="contact-activity" hidden></p><p id="publicPresence" class="contact-presence"></p><p id="publicActivity" class="contact-activity" hidden></p><button id="closeProfile" class="alt">Закрыть</button></dialog>
+<dialog id="groupBotsDialog" aria-labelledby="groupBotsTitle">
+<h2 id="groupBotsTitle">Боты группы</h2>
+<p>Боты получают сведения о новых сообщениях: отправитель, время и тип. Текст и вложения остаются зашифрованными.</p>
+<p id="noGroupBots">В этой группе нет ботов.</p><ul id="groupBotsList"></ul>
+<form id="groupBotForm" hidden>
+<label>Имя бота<input name="username" placeholder="@example_bot" maxlength="26" required></label>
+<button>Добавить бота</button></form>
+<p id="groupBotStatus" role="status" hidden></p>
+<button id="closeGroupBots" class="alt" type="button">Закрыть</button></dialog>
 <dialog id="topicDialog"><h2>Подчаты · <span id="topicParentTitle"></span></h2>
 <form id="newTopicForm"><label>Название под чата<input name="title" maxlength="60" required></label>
 <p id="topicError" class="settings-status" role="status" hidden></p><button>Добавить подчат</button></form>

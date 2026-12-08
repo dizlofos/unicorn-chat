@@ -28,12 +28,17 @@ if(!Number.isSafeInteger(offset)||offset<0)throw new Error('Invalid bot cursor f
 console.log('Listening as @'+bot.username);
 while(true){
  try{
-  const updates=await api('getUpdates',{offset});
+  const includeGroups=process.env.UNICORN_BOT_GROUPS==='1';
+  const updates=await api('getUpdates',{offset,...(includeGroups?{include_groups:1}:{})});
   for(const {message,update_id} of updates){
-   const command=message.text.trim().split(/\s+/,1)[0];
-   const text=command==='/start'?'Привет! Я бот Unicorn Chat. Попробуй /help.':
-    command==='/help'?'Напиши сообщение, и я повторю его.':message.text;
-   await api('sendMessage',null,{chat_id:message.chat.id,text,request_id:'echo:'+update_id});
+   if(message.chat.type==='group'){
+    console.log(JSON.stringify({update_id,chat_id:message.chat.id,from_id:message.from.id,date:message.date,kind:message.kind}));
+   }else{
+    const command=message.text.trim().split(/\s+/,1)[0];
+    const text=command==='/start'?'Привет! Я бот Unicorn Chat. Попробуй /help.':
+     command==='/help'?'Напиши сообщение, и я повторю его.':message.text;
+    await api('sendMessage',null,{chat_id:message.chat.id,text,request_id:'echo:'+update_id});
+   }
    offset=update_id+1;
    await writeFile(cursorFile+'.tmp',String(offset),{mode:0o600});
    await rename(cursorFile+'.tmp',cursorFile);

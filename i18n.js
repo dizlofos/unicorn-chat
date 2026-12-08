@@ -1,4 +1,14 @@
 const english = {
+  "Боты группы": "Group bots",
+  "Боты получают сведения о новых сообщениях: отправитель, время и тип. Текст и вложения остаются зашифрованными.": "Bots receive the sender, time and type of new messages. Text and attachments stay encrypted.",
+  "В этой группе нет ботов.": "This group has no bots.",
+  "Имя бота": "Bot username",
+  "Добавить бота": "Add bot",
+  "Укажите имя бота": "Enter a bot username",
+  "Бот не найден": "Bot not found",
+  "Только владелец группы может управлять ботами": "Only the group owner can manage bots",
+  "В группу можно добавить до 10 ботов": "You can add up to 10 bots to a group",
+
   "Верно": "Correct",
   "Больше": "Higher",
   "Меньше": "Lower",

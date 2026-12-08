@@ -696,7 +696,7 @@ http.createServer(async(req,res)=>{
       if(!names.length)fail(400,'Выберите хотя бы одного участника');
       for(const name of names){
         pair(me,name);
-        if(botApi.find(name))fail(400,'Боты пока доступны только в личных чатах');
+        if(botApi.find(name))fail(400,'Ботов можно добавить через меню «Боты группы» после создания группы');
       }
       if(names.some(isGroup))fail(400,'Выберите пользователей для группы');
       const count=db.prepare('SELECT COUNT(*) AS n FROM groups_chat WHERE owner=?').get(me).n;
@@ -1146,6 +1146,19 @@ http.createServer(async(req,res)=>{
     const chatArgs=group?[peer]:[me,peer,peer,me];
     const cutoff=chatSetting(me,peer)?.cleared||0;
     const bot=group?null:botApi.find(peer);
+    if(p==='/api/group-bots'){
+      if(!group)fail(404,'Группа не найдена');
+      const room=db.prepare('SELECT parent_room FROM groups_chat WHERE id=?').get(Number(peer.slice(1)));
+      if(!room)fail(404,'Группа не найдена');
+      const canManage=isGroupOwner(me,room.parent_room||peer);
+      if(post){
+        if(!canManage)fail(403,'Только владелец группы может управлять ботами');
+        const change=await json(req);
+        if(!member(peer,me)||!isGroupOwner(me,room.parent_room||peer))fail(403,'Нет доступа к группе');
+        botApi.manageGroup(peer,change);
+      }
+      return reply({bots:botApi.groupBots(peer),canManage});
+    }
     if(post&&p==='/api/bot-send'){
       if(!bot)fail(400,'Выберите чат с ботом');
       moderation.check(me,'bot');

@@ -22,6 +22,13 @@ export function createBotApi(db,{json,fail,requireUnblocked,checkOwner=()=>{}}){
      PRIMARY KEY(bot,chat_id,request_id)
    );
    CREATE INDEX IF NOT EXISTS unicorn_bot_sent_expiry ON unicorn_bot_sent(created);
+   CREATE TABLE IF NOT EXISTS unicorn_group_bots (
+     room TEXT NOT NULL, bot TEXT NOT NULL, chat_id TEXT NOT NULL UNIQUE,
+     after_id INTEGER NOT NULL, added INTEGER NOT NULL, PRIMARY KEY(room,bot)
+   );
+   CREATE INDEX IF NOT EXISTS unicorn_group_bots_account ON unicorn_group_bots(bot);
+   CREATE TRIGGER IF NOT EXISTS unicorn_group_bots_cleanup AFTER DELETE ON groups_chat
+   BEGIN DELETE FROM unicorn_group_bots WHERE room='#'||OLD.id; END;
  `);
  const loads=new Map();
  let lastPrune=0;
@@ -39,6 +46,43 @@ export function createBotApi(db,{json,fail,requireUnblocked,checkOwner=()=>{}}){
    WHERE m.recipient=? AND m.id>=? AND m.filename IS NULL
    ORDER BY m.id LIMIT ?
  `);
+ const groupUpdates=db.prepare(`
+   SELECT m.id,m.created,m.sender,c.chat_id,i.username,i.nickname,a.kind
+   FROM unicorn_group_bots c
+   JOIN messages m ON m.recipient=c.room AND m.id>c.after_id
+   LEFT JOIN identities i ON i.account=m.sender
+   LEFT JOIN encrypted_attachments a ON a.message=m.id
+   WHERE c.bot=? AND m.id>=?
+   ORDER BY m.id LIMIT ?
+ `);
+ const groupBots=db.prepare(`
+   SELECT i.username,i.nickname,c.added
+   FROM unicorn_group_bots c JOIN unicorn_bots b ON b.account=c.bot
+   JOIN identities i ON i.account=c.bot WHERE c.room=? AND b.enabled=1
+   ORDER BY i.username
+ `);
+ function manageGroup(room,{action,username}){
+  if(typeof username!=='string')fail(400,'Укажите имя бота');
+  const handle=username.trim().replace(/^@/,'').toLowerCase();
+  if(!usernameFormat.test(handle))fail(400,'Укажите имя бота');
+  const bot=db.prepare(`
+    SELECT b.account,b.owner,b.enabled FROM unicorn_bots b JOIN identities i ON i.account=b.account
+    WHERE i.username=?
+  `).get(handle);
+  if(!bot)fail(404,'Бот не найден');
+  if(action==='remove'){
+   db.prepare('DELETE FROM unicorn_group_bots WHERE room=? AND bot=?').run(room,bot.account);
+   return;
+  }
+  if(action!=='add')fail(400,'Выберите действие');
+  if(!bot.enabled)fail(409,'Бот отключён');
+  checkOwner(bot.owner);
+  if(db.prepare('SELECT 1 FROM unicorn_group_bots WHERE room=? AND bot=?').get(room,bot.account))return;
+  if(groupBots.all(room).length>=10)fail(409,'В группу можно добавить до 10 ботов');
+  db.prepare(`
+    INSERT INTO unicorn_group_bots VALUES (?, ?, ?, (SELECT last FROM message_id_sequence WHERE slot=1), ?)
+  `).run(room,bot.account,hexId(),Date.now());
+ }
  function transaction(operation){
   db.exec('BEGIN');
   try{
@@ -100,7 +144,18 @@ export function createBotApi(db,{json,fail,requireUnblocked,checkOwner=()=>{}}){
      text:row.body,chat:{id:row.chat_id,type:'private'},
      from:{username:row.username,first_name:row.nickname,is_bot:false}},
    }));
-   return reply({ok:true,result});
+   if(url.searchParams.get('include_groups')!=='1')return reply({ok:true,result});
+   for(const row of groupUpdates.all(account,offset,limit)){
+    result.push({
+     update_id:row.id,
+     message:{message_id:row.id,date:Math.floor(row.created/1000),
+      chat:{id:row.chat_id,type:'group'},
+      from:{id:digest(JSON.stringify([account,row.sender])),username:row.username,first_name:row.nickname,is_bot:false},
+      encrypted:true,kind:row.kind||'text'},
+    });
+   }
+   result.sort((a,b)=>a.update_id-b.update_id);
+   return reply({ok:true,result:result.slice(0,limit)});
   }
   if(req.method==='POST'&&method==='sendMessage'){
    const {chat_id,text,request_id}=await json(req);
@@ -157,7 +212,10 @@ export function createBotApi(db,{json,fail,requireUnblocked,checkOwner=()=>{}}){
   const bot=typeof data.name==='string'&&find.get(data.name);
   if(!bot||bot.owner!==owner)fail(404,'Бот не найден');
   if(data.action==='disable'){
-   db.prepare('UPDATE unicorn_bots SET enabled=0 WHERE account=?').run(bot.account);
+   transaction(()=>{
+    db.prepare('UPDATE unicorn_bots SET enabled=0 WHERE account=?').run(bot.account);
+    db.prepare('DELETE FROM unicorn_group_bots WHERE bot=?').run(bot.account);
+   });
    return reply({});
   }
   if(data.action==='rotate'){
@@ -167,5 +225,5 @@ export function createBotApi(db,{json,fail,requireUnblocked,checkOwner=()=>{}}){
   }
   fail(400,'Неизвестное действие');
  }
- return {find:account=>find.get(account),postUserMessage,manage,publicRequest};
+ return {find:account=>find.get(account),postUserMessage,manage,publicRequest,manageGroup,groupBots:room=>groupBots.all(room)};
 }
