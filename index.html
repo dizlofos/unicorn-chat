@@ -212,12 +212,14 @@
     <div class="factor-actions"><a id="openAuthenticator">Открыть аутентификатор</a><button type="button" class="alt" id="copyAuthenticatorKey">Скопировать ключ</button></div>
    </div>
    <label id="authenticatorCodeLabel" hidden>Код из приложения или резервный код<input name="code" type="text" maxlength="20" autocomplete="one-time-code" spellcheck="false"></label>
+   <label id="factorAddressLabel" hidden>Ваш email<input name="address" type="email" autocomplete="email" maxlength="254"></label>
    <div id="factorEmailControls" hidden>
     <button id="sendSecurityCode" type="button" class="alt">Отправить код на почту</button>
     <label>Шестизначный код из письма<input name="emailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
    </div>
    <p id="factorSessionNotice" hidden>Изменение двухфакторной защиты завершит сеансы аккаунта на других устройствах.</p>
    <div class="factor-actions">
+    <button id="enableEmailFactor" type="button" class="alt">Подключить почту</button>
     <button id="securityAction" type="submit">Подключить приложение</button>
     <button id="disableAuthenticator" type="submit" class="alt" value="totp-disable" hidden>Отключить защиту</button>
     <button id="disableEmailFactor" type="submit" class="alt" value="email-disable-start" hidden>Отключить защиту по почте</button>

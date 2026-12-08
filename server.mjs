@@ -196,7 +196,7 @@ function iceServers(name){
 const mailKey=process.env.RESEND_API_KEY;
 const mailFrom=process.env.MAIL_FROM;
 const mailAvailable=!!(mailKey&&mailFrom);
-const codeKey=randomBytes(32);
+const codeKey=mailAvailable?createHmac('sha256',mailKey).update('Unicorn Chat email verification').digest():randomBytes(32);
 const codeHash=(name,purpose,address,code)=>createHmac('sha256',codeKey)
   .update(JSON.stringify([name,purpose,address,code])).digest('hex');
 const emailFactor=name=>db.prepare('SELECT address FROM email_factors WHERE name=?').get(name)?.address;
@@ -224,12 +224,12 @@ async function sendCode(name,purpose,address){
     fail(503,'Не удалось отправить письмо. Попробуйте позже');
   }
 }
-function verifyEmailCode(name,purpose,address,code){
+function verifyEmailCode(name,purpose,address,code,{consume=true}={}){
   const row=emailChallenge(name,purpose);
   if(!row||row.address!==address||row.expires<=Date.now()||row.attempts>=5)return false;
   db.prepare('UPDATE email_codes SET attempts=attempts+1 WHERE name=? AND purpose=?').run(name,purpose);
   if(typeof code!=='string'||!/^\d{6}$/.test(code)||!timingSafeEqual(Buffer.from(row.hash),Buffer.from(codeHash(name,purpose,address,code))))return false;
-  db.prepare('DELETE FROM email_codes WHERE name=? AND purpose=?').run(name,purpose);
+  if(consume)db.prepare('DELETE FROM email_codes WHERE name=? AND purpose=?').run(name,purpose);
   return true;
 }
 const digest=code=>createHash('sha256').update(code).digest('hex');
@@ -931,23 +931,37 @@ http.createServer(async(req,res)=>{
         }
         db.exec('BEGIN');
         try{
-          if(!verifyEmailCode(me,'enable',target,code)){
+          if(!verifyEmailCode(me,'enable',target,settings?.secret?emailCode:emailCode||code,{consume:false})){
             db.exec('COMMIT');
             fail(400,'Код из письма неверный или истёк');
           }
-          if(settings?.secret)fail(409,'Сначала отключите приложение-аутентификатор');
+          if(settings?.secret&&!checkFactorAttempt(me,'totp',()=>secondFactor(me,settings,code))){
+            db.exec('COMMIT');
+            fail(400,'Неверный или уже использованный код');
+          }
           db.prepare('INSERT INTO email_factors VALUES(?,?)').run(me,target);
           db.prepare('UPDATE profiles SET secret=NULL,pending=NULL,last_step=NULL,recovery=NULL WHERE name=?').run(me);
+          db.prepare('DELETE FROM authenticator_setup WHERE name=?').run(me);
+          db.prepare('DELETE FROM email_codes WHERE name=?').run(me);
+          revokeFactorSessions(me,token);
           db.exec('COMMIT');
         }catch(error){if(db.isTransaction)db.exec('ROLLBACK');throw error;}
-        return reply({});
+        return reply({factor:'email'});
       }
       if(email&&(action==='send-disable'||action==='disable')){
         if(action==='send-disable'){await sendCode(me,'disable',email);return reply({});}
-        if(!verifyEmailCode(me,'disable',email,code))fail(400,'Код из письма неверный или истёк');
-        db.prepare('DELETE FROM email_factors WHERE name=?').run(me);
-        db.prepare('DELETE FROM email_codes WHERE name=?').run(me);
-        return reply({});
+        db.exec('BEGIN');
+        try{
+          if(!verifyEmailCode(me,'disable',email,code)){
+            db.exec('COMMIT');
+            fail(400,'Код из письма неверный или истёк');
+          }
+          db.prepare('DELETE FROM email_factors WHERE name=?').run(me);
+          db.prepare('DELETE FROM email_codes WHERE name=?').run(me);
+          revokeFactorSessions(me,token);
+          db.exec('COMMIT');
+        }catch(error){if(db.isTransaction)db.exec('ROLLBACK');throw error;}
+        return reply({factor:'off'});
       }
       fail(409,'Обновите настройки и попробуйте снова');
     }

@@ -450,6 +450,7 @@ for(const [locale,labels] of Object.entries(localizedSettings)){
 }
 
 const authenticatorTranslations={
+ "Подключить почту": "Connect email",
  "Код из приложения или резервный код": "Authenticator code or backup code",
  "Вход подтверждается в приложении-аутентификаторе": "Sign-in is protected by an authenticator app",
  "Введите код из приложения или резервный код": "Enter an authenticator code or a backup code",
