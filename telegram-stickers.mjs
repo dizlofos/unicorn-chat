@@ -12,6 +12,14 @@ export function telegramPackName(value){
  const match=value.trim().match(/^(?:(?:https:\/\/)?(?:t\.me|telegram\.me)\/addstickers\/)?([a-z][a-z0-9_]{0,63})\/?(?:\?[^#]*)?$/i);
  return match?.[1]||null;
 }
+export function stickerMime(file){
+ if(file.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'image/png';
+ if(file.subarray(0,3).equals(Buffer.from('ffd8ff','hex')))return 'image/jpeg';
+ if(file.toString('ascii',0,4)==='RIFF'&&file.toString('ascii',8,12)==='WEBP')return 'image/webp';
+ if(['GIF87a','GIF89a'].includes(file.toString('ascii',0,6)))return 'image/gif';
+ if(file.subarray(0,4).equals(Buffer.from('1a45dfa3','hex'))&&file.subarray(0,128).includes(Buffer.from('4282847765626d','hex')))return 'video/webm';
+ return null;
+}
 async function boundedResponse(response,max){
  if(!response.ok||!response.body)throw new Error('Telegram response failed');
  const chunks=[];
@@ -33,6 +41,12 @@ export async function telegramStickers(name,account,fail){
   const result=JSON.parse(await get(root+'/bot'+token+'/'+method+'?'+new URLSearchParams(params),512*1024));
   return result.ok?result.result:null;
  };
+ const download=async(id)=>{
+  if(!id)return null;
+  const file=await call('getFile',{file_id:id});
+  if(!file?.file_path||file.file_size>stickerFileLimit||!/^[a-zA-Z0-9_/-]+\.(?:webp|png|jpe?g|gif|webm)$/i.test(file.file_path))return null;
+  return get(root+'/file/bot'+token+'/'+file.file_path,stickerFileLimit);
+ };
  accountsImporting.add(account);activeImports++;
  try{
   const set=await call('getStickerSet',{name});
@@ -42,16 +56,15 @@ export async function telegramStickers(name,account,fail){
   const results=new Array(set.stickers.length);
   for(let offset=0;offset<set.stickers.length;offset+=6){
    await Promise.all(set.stickers.slice(offset,offset+6).map(async(sticker,index)=>{
-    const animated=sticker.is_animated;
-    const id=animated?sticker.thumbnail?.file_id:sticker.file_id;
-    if(!id){skipped++;return;}
-    const file=await call('getFile',{file_id:id});
-    if(!file?.file_path||!/^[a-zA-Z0-9_/-]+\.(?:webp|png|jpe?g|webm)$/i.test(file.file_path)){skipped++;return;}
-    const image=await get(root+'/file/bot'+token+'/'+file.file_path,stickerFileLimit);
-    total+=image.length;
+    let media=sticker.is_animated?null:await download(sticker.file_id);
+    if(!media||!stickerMime(media)){
+     media=await download(sticker.thumbnail?.file_id);
+     if(!media||!stickerMime(media)?.startsWith('image/')){skipped++;return;}
+     converted++;
+    }
+    total+=media.length;
     if(total>stickerImportBytes)fail(413,'Пак превышает 20 МБ');
-    results[offset+index]=image;
-    if(animated)converted++;
+    results[offset+index]=media;
    }));
   }
   return {title:String(set.title||name).trim().slice(0,48)||name.slice(0,48),files:results.filter(Boolean),converted,skipped};

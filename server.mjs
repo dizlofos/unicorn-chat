@@ -3,7 +3,7 @@ import http from 'node:http';
 import {createBotApi} from './bot-api.mjs';
 import {createModeration} from './moderation.mjs';
 import {createDiscovery} from './discovery.mjs';
-import {telegramImportAvailable,telegramPackName,telegramStickers,stickerImportLimit,stickerImportBytes,stickerFileLimit} from './telegram-stickers.mjs';
+import {telegramImportAvailable,telegramPackName,telegramStickers,stickerMime,stickerImportLimit,stickerImportBytes,stickerFileLimit} from './telegram-stickers.mjs';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
 import {randomBytes,randomInt,scryptSync,timingSafeEqual,createHmac,createHash} from 'node:crypto';
@@ -257,9 +257,9 @@ function secondFactor(name,settings,code){
   return true;
 }
 function stickerType(file){
-  if(['GIF87a','GIF89a'].includes(file.toString('ascii',0,6)))return 'image/gif';
-  if(file.subarray(0,4).equals(Buffer.from('1a45dfa3','hex'))&&file.subarray(0,128).includes(Buffer.from('webm')))return 'video/webm';
-  return avatarType(file);
+  const mime=stickerMime(file);
+  if(!mime)fail(400,'Выберите PNG, JPEG, WebP, GIF или WebM');
+  return mime;
 }
 function avatarType(file){
   if(file.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')))return 'image/png';
