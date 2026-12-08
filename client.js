@@ -927,7 +927,7 @@ function clearStickerUrls(){
 function stickerMedia(mime,src){
  const video=typeof mime==='string'&&mime.startsWith('video/');
  const node=document.createElement(video?'video':'img');
- if(video){node.muted=true;node.autoplay=true;node.loop=true;node.playsInline=true;node.preload='metadata';node.setAttribute('aria-label',t('Стикер'));}
+ if(video){node.dataset.stickerVideo='';node.muted=true;node.autoplay=!reducedMotion();node.loop=true;node.playsInline=true;node.preload='metadata';node.setAttribute('aria-label',t('Стикер'));}
  else{node.alt=t('Стикер');node.loading='lazy';}
  if(src)node.src=src;
  return node;
@@ -1409,10 +1409,148 @@ async function settingsAction(fn){
  settingsStatus();
  try{await fn();}catch(err){settingsStatus(err.message);}
 }
+const settingsNarrow=matchMedia('(max-width:680px)');
+const settingsNav=$('settingsNav'), settingsContent=$('settingsContent');
+let settingsPage='', settingsCameraStream=null, settingsCameraRequest=0;
+function selectSettingsPage(page,{focus=true}={}){
+ stopSettingsCamera();
+ settingsPage=page;
+ const entry=settingsNav.querySelector('[data-settings-target="'+page+'"]');
+ settingsNav.hidden=settingsNarrow.matches&&!!entry;
+ settingsContent.hidden=!entry;
+ $('settingsBack').hidden=!settingsNarrow.matches||!entry;
+ $('settingsPageTitle').textContent=entry?.querySelector('span').textContent||'';
+ for(const item of settingsNav.querySelectorAll('[data-settings-target]')){
+  const current=item===entry;
+  if(current)item.setAttribute('aria-current','page');
+  else item.removeAttribute('aria-current');
+  $(item.getAttribute('aria-controls')).hidden=!current;
+ }
+ if(entry)settingsContent.scrollTop=0;
+ settingsStatus(page==='privacy'&&!mailAvailable?t('Отправка кодов по почте ещё не настроена на сервере'):'');
+ if(page==='folders')renderSettingsFolders();
+ if(page==='media')$('settingsCallNoise').checked=localStorage.getItem('unicorn-call-noise')!=='0';
+ if(focus)(entry?$('settingsPageTitle'):settingsNav.querySelector('button')).focus();
+}
+settingsNav.onclick=event=>{
+ const entry=event.target.closest('[data-settings-target]');
+ if(entry)selectSettingsPage(entry.dataset.settingsTarget);
+};
+function settingsGoBack(){
+ const previous=settingsNav.querySelector('[aria-current]');
+ selectSettingsPage('',{focus:false});
+ previous?.focus();
+}
+$('settingsBack').onclick=settingsGoBack;
+dialog.addEventListener('cancel',event=>{
+ if(settingsNarrow.matches&&settingsPage){event.preventDefault();settingsGoBack();}
+});
+settingsNarrow.addEventListener('change',()=>{
+ if(dialog.open)selectSettingsPage(settingsPage||(settingsNarrow.matches?'':'account'));
+});
+function renderSettingsFolders(){
+ const counts=new Map();
+ for(const {folder} of contacts)if(folder)counts.set(folder,(counts.get(folder)||0)+1);
+ $('settingsFolders').replaceChildren(...[...counts.keys()].sort((a,b)=>a.localeCompare(b,appLocale)).map(name=>{
+  const button=actionButton(name,()=>{
+   filter='folder:'+name;
+   renderContacts();
+   dialog.close();
+   [...$('chatFolders').querySelectorAll('button')].find(item=>item.dataset.filter===filter)?.focus();
+  });
+  const count=document.createElement('small');count.textContent=new Intl.NumberFormat(appLocale).format(counts.get(name));
+  button.className='alt';button.append(count);
+  return button;
+ }));
+ $('settingsFoldersEmpty').hidden=counts.size>0;
+}
+const scaleRange=$('interfaceScale'), defaultScale=$('defaultScale');
+const scaleFormat=new Intl.NumberFormat(appLocale,{style:'percent'});
+const systemMotion=matchMedia('(prefers-reduced-motion: reduce)');
+let customScale=Number(localStorage.getItem('unicorn-interface-scale'))||100;
+function applyInterfaceScale(){
+ const size=defaultScale.checked?100:customScale;
+ document.documentElement.style.fontSize=size+'%';
+ scaleRange.disabled=defaultScale.checked;
+ scaleRange.value=size;
+ $('interfaceScaleValue').value=scaleFormat.format(size/100);
+}
+defaultScale.checked=localStorage.getItem('unicorn-default-scale')!=='0';
+defaultScale.onchange=()=>{
+ localStorage.setItem('unicorn-default-scale',defaultScale.checked?'1':'0');
+ applyInterfaceScale();
+};
+scaleRange.oninput=()=>{
+ customScale=Number(scaleRange.value);
+ localStorage.setItem('unicorn-interface-scale',customScale);
+ applyInterfaceScale();
+};
+customScale=Math.max(Number(scaleRange.min),Math.min(Number(scaleRange.max),customScale));
+applyInterfaceScale();
+function reducedMotion(){
+ const preference=localStorage.getItem('unicorn-reduce-motion');
+ return preference===null?systemMotion.matches:preference==='1';
+}
+function applyMotion(){
+ const reduced=reducedMotion();
+ document.documentElement.toggleAttribute('data-reduced-motion',reduced);
+ $('reduceMotion').checked=reduced;
+ for(const video of document.querySelectorAll('video[data-sticker-video]')){
+  video.autoplay=!reduced;
+  if(reduced)video.pause();else video.play().catch(()=>{});
+ }
+}
+$('reduceMotion').onchange=event=>{
+ localStorage.setItem('unicorn-reduce-motion',event.target.checked?'1':'0');
+ applyMotion();
+};
+systemMotion.addEventListener('change',applyMotion);
+applyMotion();
+function stopSettingsCamera(){
+ settingsCameraRequest++;
+ for(const track of settingsCameraStream?.getTracks()||[])track.stop();
+ settingsCameraStream=null;
+ const preview=$('settingsCameraPreview'),button=$('settingsCamera');
+ preview.srcObject=null;preview.hidden=true;
+ button.disabled=!navigator.mediaDevices?.getUserMedia;
+ button.textContent=t('Проверить камеру');
+}
+$('settingsCallNoise').disabled=!navigator.mediaDevices?.getSupportedConstraints?.().noiseSuppression;
+$('settingsCallNoise').onchange=event=>localStorage.setItem('unicorn-call-noise',event.target.checked?'1':'0');
+$('settingsCamera').onclick=async()=>{
+ if(settingsCameraStream){stopSettingsCamera();return;}
+ if(voice?.inUse()){settingsStatus(t('Сначала завершите звонок.'));return;}
+ const request=++settingsCameraRequest, button=$('settingsCamera');
+ settingsStatus();button.disabled=true;
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({video:true,audio:false});
+  if(request!==settingsCameraRequest||!dialog.open){
+   for(const track of stream.getTracks())track.stop();
+   return;
+  }
+  settingsCameraStream=stream;
+  const preview=$('settingsCameraPreview');
+  preview.srcObject=stream;preview.hidden=false;
+  button.textContent=t('Выключить камеру');
+  stream.getVideoTracks()[0]?.addEventListener('ended',stopSettingsCamera,{once:true});
+ }catch{
+  if(request===settingsCameraRequest)settingsStatus(t('Не удалось включить камеру. Проверьте разрешения.'));
+ }finally{if(request===settingsCameraRequest)button.disabled=false;}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopSettingsCamera();});
+window.addEventListener('pagehide',stopSettingsCamera);
+function renderSettingsProfile(){
+ $('settingsAvatar').replaceChildren(avatar(myNick(),ownAvatar,me));
+ $('settingsDisplayName').textContent=myNick();
+ $('settingsUsername').textContent=selfProfile?.username?'@'+selfProfile.username:'';
+}
 $('settings').onclick=()=>{
- security.reset();
- settingsStatus(mailAvailable?'':t('Отправка кодов по почте ещё не настроена на сервере'));
- showSecurity();updatePreferences();loadAccounts();dialog.showModal();
+ security.reset();showSecurity();updatePreferences();renderSettingsProfile();
+ $('settingsLanguageName').textContent=$('settingsLanguage').selectedOptions[0]?.textContent||'';
+ selectSettingsPage(settingsNarrow.matches?'':'account',{focus:false});
+ dialog.showModal();
+ (settingsNarrow.matches?settingsNav.querySelector('button'):$('settingsPageTitle')).focus();
+ loadAccounts();
 };
 const botsDialog=$('botsDialog'), botForm=$('newBotForm');
 let botOperation=false;
@@ -1505,11 +1643,11 @@ async function editOwnProfile(){
   if(account!==me||editDialog.open)return;
   for(const field of ['nickname','username','bio'])editProfile.elements[field].value=person[field];
   updateRenameHint(usernameChangeAt);updateBioCount();profileStatus();
-  dialog.close();editDialog.showModal();
+  editDialog.showModal();
  }catch(error){if(dialog.open)settingsStatus(error.message);else status(error.message);}
 }
 $('ownProfile').onclick=editOwnProfile;
-$('editFromSettings').onclick=editOwnProfile;
+$('editFromSettings').onclick=()=>{$('editFromSettings').focus();editOwnProfile();};
 $('closeEditProfile').onclick=()=>editDialog.close();
 editProfile.elements.bio.oninput=updateBioCount;
 editProfile.onsubmit=async event=>{
@@ -1519,6 +1657,7 @@ editProfile.onsubmit=async event=>{
  try{
   const {person,usernameChangeAt}=await api('profile',Object.fromEntries(new FormData(editProfile)));
   selfProfile=person;$('me').textContent=myNick();renderContacts();
+  if(dialog.open)renderSettingsProfile();
   editProfile.elements.nickname.value=person.nickname;
   editProfile.elements.bio.value=person.bio;
   updateRenameHint(usernameChangeAt);updateBioCount();
@@ -1527,12 +1666,13 @@ editProfile.onsubmit=async event=>{
  finally{button.disabled=false;}
 };
 $('closeSettings').onclick=()=>dialog.close();
-dialog.onclose=()=>security.reset();
+dialog.onclose=()=>{security.reset();stopSettingsCamera();};
 async function changeAvatar(file){
  const input=$('avatarFile'), remove=$('removeAvatar');
  input.disabled=true;remove.disabled=true;
  try{
   await api('avatar',file);ownAvatar=!!file.size;version++;renderContacts();
+  if(dialog.open)renderSettingsProfile();
   profileStatus(t(ownAvatar?'Фото обновлено.':'Фото удалено.'));
  }catch(error){profileStatus(error.message);}
  finally{input.disabled=false;remove.disabled=false;}
@@ -1562,7 +1702,7 @@ security.onsubmit=event=>{
  });
 };
 function resetAccount(){
- community?.close();$('addDialog').close();$('peopleSearchDialog').close();
+ dialog.close();sessionsDialog.close();editDialog.close();community?.close();$('addDialog').close();$('peopleSearchDialog').close();
  activityEpoch++;activityAnnounced='';lastDetectedActivity=null;
  closeDialogMenu();clearHistoryDialog.close();filter='all';
  resetMessageActions();
@@ -1571,15 +1711,17 @@ function resetAccount(){
  choose('');drafts.clear();readThrough.clear();
 }
 async function loadAccounts(){
- settingsAction(async()=>{
+ try{
+  const account=me;
   const {accounts}=await api('accounts');
+  if(account!==me||!dialog.open)return;
   $('accounts').replaceChildren(...accounts.map(person=>{
    const name=person.name;
    const button=document.createElement('button');button.className='alt';button.textContent=accountName(person);button.title='@'+person.username;button.disabled=name===me;
    button.onclick=()=>settingsAction(async()=>{await voice?.end(true);await api('switch',{name});dialog.close();resetAccount();refresh();});
    return button;
   }));
- });
+ }catch(error){if(dialog.open)settingsStatus(error.message);}
 }
 const sessionsDialog=$('sessionsDialog');
 function sessionsStatus(message=''){$('sessionsStatus').textContent=message;$('sessionsStatus').hidden=!message;}
@@ -1604,7 +1746,10 @@ async function loadSessions(){
   }
  }catch(error){sessionsStatus(error.message);}
 }
-$('openSessions').onclick=()=>{dialog.close();sessionsDialog.showModal();loadSessions();};
+$('openSessions').onclick=()=>{
+ $('openSessions').focus();
+ sessionsDialog.showModal();loadSessions();
+};
 $('closeSessions').onclick=()=>sessionsDialog.close();
 $('revokeOtherSessions').onclick=async()=>{if(!confirm(t('Завершить сеансы Unicorn Chat на всех остальных устройствах?')))return;const button=$('revokeOtherSessions');button.disabled=true;try{await api('sessions/revoke',{allOther:true});await loadSessions();}catch(error){sessionsStatus(error.message);button.disabled=false;}};
 $('addAccount').onclick=async()=>{
@@ -1634,7 +1779,10 @@ function updatePreferences(){
  $('translationHelp').hidden=hasTranslator();
  const native=typeof window.unicornNativeNotify==='function';
  $('systemNotifications').disabled=!native&&!('Notification' in window);
+ $('notificationSoundSetting').hidden=native||!('Notification' in window);
+ $('notificationSound').checked=localStorage.getItem('unicorn-notification-sound')!=='0';
 }
+$('notificationSound').onchange=event=>localStorage.setItem('unicorn-notification-sound',event.target.checked?'1':'0');
 $('previews').onchange=event=>{
  previews=event.target.checked;
  localStorage.setItem('unicorn-previews',previews?'1':'0');
@@ -1689,8 +1837,10 @@ async function inbox(account,stamp){
    await window.unicornNativeNotify(title,content);
   }else if('Notification' in window&&Notification.permission==='granted'){
    const worker=await navigator.serviceWorker?.getRegistration();
-   if(worker)await worker.showNotification(title,{body:content,icon:'/app-icons/icon-192.png'});
-   else new Notification(title,{body:content,icon:'/app-icons/icon-192.png'});
+   const options={body:content,icon:'/app-icons/icon-192.png'};
+   if(localStorage.getItem('unicorn-notification-sound')==='0')options.silent=true;
+   if(worker)await worker.showNotification(title,options);
+   else new Notification(title,options);
   }
  }
 }

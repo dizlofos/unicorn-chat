@@ -34,7 +34,8 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
  const names=['mic','camera','screen'];
  let state=null, incoming=null, available=null, pending=false, polling=false, revision=0, ack=0;
  let input=null, camera=null, screen=null, iceConfig=null, cameraHelp='';
- let noisePreference=localStorage.getItem('unicorn-call-noise')!=='0', changingNoise=false;
+ const noisePreference=()=>localStorage.getItem('unicorn-call-noise')!=='0';
+ let changingNoise=false;
  const acquiring=new Set();
 
  function message(text=''){el('videoCallStatus').textContent=text;}
@@ -78,7 +79,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   const mic=trackFor(0), noiseButton=el('videoNoise');
   const canSuppress=Boolean(mediaDevices?.getSupportedConstraints?.().noiseSuppression&&mic?.applyConstraints);
   noiseButton.disabled=changingNoise||!canSuppress;
-  noiseButton.setAttribute('aria-pressed',String(canSuppress&&(mic.getSettings?.().noiseSuppression??noisePreference)));
+  noiseButton.setAttribute('aria-pressed',String(canSuppress&&(mic.getSettings?.().noiseSuppression??noisePreference())));
   noiseButton.title=t(canSuppress?'Шумоподавление':'Шумоподавление недоступно в этом браузере');
   el('videoCamera').disabled=acquiring.has(1);
   el('videoScreen').disabled=!mediaDevices?.getDisplayMedia||acquiring.has(2);
@@ -161,7 +162,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   try{
    await window.unicornNativeAudio?.(true);
    if(stamp!==revision)return;
-   captured=await captureUnicornMicrophone(()=>stamp===revision,noisePreference);
+   captured=await captureUnicornMicrophone(()=>stamp===revision,noisePreference());
    if(stamp!==revision){stop(captured);return;}
    const own=await getDevice();
    const config=await api('call-config');
@@ -380,7 +381,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
   const mic=trackFor(0),stamp=revision;
   if(!state||!mic||changingNoise)return;
   changingNoise=true;
-  const enabled=!(mic.getSettings?.().noiseSuppression??noisePreference);
+  const enabled=!(mic.getSettings?.().noiseSuppression??noisePreference());
   controls();
   try{
    try{
@@ -402,7 +403,7 @@ window.createUnicornCalls=({api,identity,getDevice,keysFor,status})=>{
     syncMedia();
     stop(previous);
    }
-   noisePreference=enabled;localStorage.setItem('unicorn-call-noise',enabled?'1':'0');
+   localStorage.setItem('unicorn-call-noise',enabled?'1':'0');
   }catch{if(stamp===revision)message(t('Не удалось изменить шумоподавление'));}
   finally{changingNoise=false;controls();}
  };

@@ -9,7 +9,7 @@
 <section id="workspace" class="workspace" hidden><aside><div class="bar dialogs-bar"><h2>Диалоги</h2><button id="addMenu" class="alt" type="button" aria-label="Добавить" aria-haspopup="dialog">+</button></div>
 <nav id="chatFilters" class="chat-filters" aria-label="Фильтр диалогов">
 <button type="button" data-filter="all" aria-pressed="true">Все</button><button type="button" data-filter="unread" aria-pressed="false">Новые</button><button type="button" data-filter="groups" aria-pressed="false">Группы</button><button type="button" data-filter="archive" aria-pressed="false">Архив</button><span id="chatFolders" hidden></span>
-</nav><div class="contact-list"><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" class="alt" aria-label="Настройки">⚙</button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
+</nav><div class="contact-list"><div id="contacts"></div><p id="noContacts" hidden>Найдите собеседника по его имени пользователя.</p></div><div class="identity"><button id="ownProfile" type="button" class="profile-link" title="Редактировать профиль"><span id="selfAvatar"></span><strong id="me"></strong></button><button id="settings" type="button" class="alt settings-icon-button" aria-label="Настройки" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 6h14M5 12h14M5 18h14"/><circle cx="9" cy="6" r="2" fill="var(--panel-soft)"/><circle cx="15" cy="12" r="2" fill="var(--panel-soft)"/><circle cx="9" cy="18" r="2" fill="var(--panel-soft)"/></svg></button><button id="logout" class="alt" aria-label="Выйти" hidden>Выйти</button></div></aside>
 <div class="conversation"><div><div class="bar conversation-bar"><button id="back" class="alt" aria-label="К диалогам">‹</button><h2 id="title">Переписка</h2><button id="pinDialog" class="alt tool" type="button" aria-label="Закрепить диалог" aria-pressed="false" title="Закрепить диалог" hidden>☆</button><button id="callButton" class="alt tool" type="button" aria-label="Позвонить" title="Позвонить" hidden>☎</button><button id="manageGroupTopics" class="alt tool" type="button" title="Подчаты" aria-label="Управление подчатами" hidden>☷</button><button id="openMedia" class="alt tool" type="button" aria-label="Медиа и файлы" title="Медиа и файлы" hidden>▧</button><button id="start" class="alt tool" type="button" aria-label="Мини-игры" title="Мини-игры" hidden>🎮</button></div>
 <div id="botChatNotice" class="bot-chat-notice" hidden><span>Текст в этом чате доступен боту и его владельцу.</span><button id="startBot" class="alt" type="button" hidden>Запустить бота</button></div>
 <button id="pinnedMessage" type="button" class="alt pinned-message" hidden></button>
@@ -172,20 +172,46 @@
 <small id="bioCount"></small>
 <div class="profile-actions"><button>Сохранить профиль</button><button id="closeEditProfile" type="button" class="alt">Закрыть</button></div>
 </form></dialog>
-<dialog id="settingsDialog" aria-labelledby="settingsTitle"><h2 id="settingsTitle">Настройки</h2><p id="ownerBadge" class="creator-owner-badge" hidden>Создатель Unicorn Chat · модерация групповых сообщений и управление под чатами</p>
-<p id="settingsStatus" class="settings-status" role="status" hidden></p>
-<section><h3>Двухфакторная защита</h3><p id="factorState"></p><form id="security">
+<dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+<header class="settings-heading">
+ <button id="settingsBack" type="button" class="alt settings-icon-button" aria-label="Назад к настройкам" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
+ <h2 id="settingsTitle">Настройки</h2>
+ <button id="closeSettings" type="button" class="alt settings-icon-button" aria-label="Закрыть"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+</header>
+<div class="settings-layout">
+ <nav id="settingsNav" class="settings-nav" aria-label="Разделы настроек">
+ <button type="button" class="settings-nav-item" data-settings-target="account" aria-controls="settings-account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="9" r="2.5"/><path d="M6.5 18a5.5 5.5 0 0 1 11 0"/></svg><span>Мой аккаунт</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="notifications" aria-controls="settings-notifications"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17h12l-2-3V9a4 4 0 0 0-8 0v5l-2 3ZM10 20h4"/></svg><span>Уведомления и звуки</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="privacy" aria-controls="settings-privacy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v2"/></svg><span>Конфиденциальность и защита</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="appearance" aria-controls="settings-appearance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 7 0 0 1-8 7H8l-5 3 1.5-5A7 7 0 0 1 4 11a8 7 0 0 1 16 0Z"/><path d="M8 11h8"/></svg><span>Настройки чата</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="folders" aria-controls="settings-folders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg><span>Папки чатов</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="advanced" aria-controls="settings-advanced"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h3m4 0h9M10 3v6m8 0v6M7 15v6"/></svg><span>Дополнительно</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="media" aria-controls="settings-media"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 5-3v10l-5-3"/></svg><span>Звук и камера</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="motion" aria-controls="settings-motion"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="16" height="10" rx="2"/><path d="M21 10v4m-9-5-3 4h3l-2 3"/></svg><span>Анимации</span><span class="settings-chevron" aria-hidden="true">›</span></button>
+ <button type="button" class="settings-nav-item" data-settings-target="language" aria-controls="settings-language"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h12m-6-2v2m4 0a13 13 0 0 1-9 12m2-8a13 13 0 0 0 6 6m2 5 4-9 4 9m-6.5-3h5"/></svg><span>Язык</span><small id="settingsLanguageName"></small><span class="settings-chevron" aria-hidden="true">›</span></button>
+ </nav>
+ <div id="settingsContent" class="settings-content" hidden>
+  <h3 id="settingsPageTitle" tabindex="-1"></h3>
+  <p id="settingsStatus" class="settings-status" role="status" hidden></p>
+  <section id="settings-account" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card settings-profile"><span id="settingsAvatar"></span><div><strong id="settingsDisplayName"></strong><small id="settingsUsername"></small></div></div>
+  <p id="ownerBadge" class="creator-owner-badge" hidden>Создатель Unicorn Chat · модерация групповых сообщений и управление под чатами</p>
+  <button id="editFromSettings" type="button" class="alt">Редактировать профиль</button>
+  <section class="settings-card"><h4>Аккаунты</h4><div id="accounts" class="account-list"></div><button id="addAccount" type="button" class="alt">Добавить аккаунт</button></section></section>
+  <section id="settings-notifications" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card settings-options">
+  <label class="settings-switch"><span>Не беспокоить</span><input id="doNotDisturb" type="checkbox" role="switch"></label>
+  <label class="settings-switch"><span>Показывать текст в уведомлении</span><input id="previews" type="checkbox" role="switch"></label>
+  <label id="notificationSoundSetting" class="settings-switch"><span>Звук уведомлений браузера</span><input id="notificationSound" type="checkbox" role="switch"></label>
+  <button id="systemNotifications" type="button" class="alt">Разрешить системные уведомления</button>
+  <small>Оповещения приходят, пока чат открыт.</small></div></section>
+  <section id="settings-privacy" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card"><button id="openSessions" type="button" class="alt">Активные сеансы</button></div>
+  <section><h3>Двухфакторная защита</h3><p id="factorState"></p><form id="security">
 <label>Текущий пароль<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
 <label id="emailAddress">Ваш email<input name="address" type="email" autocomplete="email" maxlength="254"></label>
 <button id="sendSecurityCode" type="button" class="alt">Отправить код на почту</button>
 <label>Шестизначный код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
 <label id="legacyCode" hidden>Код из прежнего аутентификатора или резервный код<input name="legacyCode" maxlength="20"></label>
 <button id="securityAction">Включить защиту</button></form></section>
-<button id="editFromSettings" type="button" class="alt">Редактировать профиль</button>
-<section><h3>Оформление</h3><label for="theme">Тема</label> <select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select><label>Язык интерфейса<select data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></label></section>
-<section><h3>Аккаунты</h3><div id="accounts" class="account-list"></div><button id="addAccount" class="alt">Добавить аккаунт</button></section>
-<section><h3>Устройства</h3><button id="openSessions" type="button" class="alt">Активные сеансы</button></section>
-<section id="mobileActivitySetting" class="settings-options" hidden><h3>Активность на телефоне</h3>
+  <section id="mobileActivitySetting" class="settings-options" hidden><h3>Активность на телефоне</h3>
 <form id="mobileActivityForm"><label for="mobileActivityChoice">Показывать собеседникам</label>
 <select id="mobileActivityChoice"><option value="">Не показывать</option></select>
 <button type="submit">Применить</button></form>
@@ -196,14 +222,29 @@
 <small id="desktopActivityStatus" role="status"></small>
 <a id="desktopActivityDownload" href="/downloads/UnicornChat.exe" download hidden>Скачать актуальную версию для Windows</a>
 <small>Этот статус виден собеседникам, пока открыт Unicorn Chat.</small></section>
-<section class="settings-options"><h3>Уведомления</h3>
-<label><input id="doNotDisturb" type="checkbox">Не беспокоить</label>
-<label><input id="previews" type="checkbox">Показывать текст в уведомлении</label>
-<button id="systemNotifications" class="alt">Разрешить системные уведомления</button>
-<small>Оповещения приходят, пока чат открыт.</small></section>
-<section><h3>Перевод</h3><label for="translationLanguage">Локальный автоперевод входящих сообщений</label>
+</section>
+  <section id="settings-appearance" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card settings-options">
+  <label class="settings-field" for="theme">Тема</label><select id="theme"><option value="system">Как в системе</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
+  </div><div class="settings-card settings-options">
+  <label class="settings-switch"><span>Стандартный масштаб</span><input id="defaultScale" type="checkbox" role="switch"></label>
+  <label class="settings-scale" for="interfaceScale"><span>Масштаб интерфейса</span><output id="interfaceScaleValue" for="interfaceScale">100%</output></label>
+  <input id="interfaceScale" type="range" min="90" max="125" step="5" value="100">
+  </div></section>
+  <section id="settings-folders" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card"><div id="settingsFolders" class="settings-folder-list"></div>
+  <p id="settingsFoldersEmpty">У вас пока нет папок.</p><small>Добавить чат в папку можно через меню чата.</small></div></section>
+  <section id="settings-advanced" class="settings-page" aria-labelledby="settingsPageTitle" hidden><section><h3>Перевод</h3><label for="translationLanguage">Локальный автоперевод входящих сообщений</label>
 <select id="translationLanguage"><option value="">Выключен</option><option value="ru">Русский</option><option value="en">Английский</option><option value="de">Немецкий</option><option value="es">Испанский</option><option value="fr">Французский</option><option value="uk">Украинский</option></select><p id="translationHelp" hidden>Локальный перевод недоступен в этом браузере.</p></section>
-<button id="closeSettings" class="alt">Закрыть</button></dialog>
+</section>
+  <section id="settings-media" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card settings-options">
+  <label class="settings-switch"><span>Шумоподавление в новых звонках</span><input id="settingsCallNoise" type="checkbox" role="switch"></label>
+  <button id="settingsCamera" type="button" class="alt">Проверить камеру</button>
+  <video id="settingsCameraPreview" autoplay muted playsinline hidden></video></div></section>
+  <section id="settings-motion" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card settings-options">
+  <label class="settings-switch"><span>Уменьшить движение</span><input id="reduceMotion" type="checkbox" role="switch"></label>
+  <small>Отключает переходы и автовоспроизведение видеостикеров.</small></div></section>
+  <section id="settings-language" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card settings-options"><label for="settingsLanguage">Язык интерфейса</label><select id="settingsLanguage" data-language><option value="ru">Русский</option><option value="en">English</option><option value="es">Español</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="uk">Українська</option><option value="zh">中文</option><option value="ar">العربية</option><option value="hi">हिन्दी</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="it">Italiano</option></select></div></section>
+ </div>
+</div></dialog>
 <dialog id="sessionsDialog" class="sessions-dialog" aria-labelledby="sessionsTitle">
 <div class="sessions-heading"><h2 id="sessionsTitle">Активные сеансы</h2><button id="closeSessions" class="alt" type="button" aria-label="Закрыть">×</button></div>
 <div class="session-current" id="currentSession"></div>
