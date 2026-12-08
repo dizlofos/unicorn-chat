@@ -449,6 +449,38 @@ for(const [locale,labels] of Object.entries(localizedSettings)){
  settingsLabels.forEach((key,index)=>{dictionary[key]=labels[index];});
 }
 
+const authenticatorTranslations={
+ "Код из приложения или резервный код": "Authenticator code or backup code",
+ "Вход подтверждается в приложении-аутентификаторе": "Sign-in is protected by an authenticator app",
+ "Введите код из приложения или резервный код": "Enter an authenticator code or a backup code",
+ "Неверный или уже использованный код": "Invalid or already used code",
+ "Слишком много попыток. Попробуйте через 10 минут.": "Too many attempts. Try again in 10 minutes.",
+ "Аутентификатор уже подключён": "An authenticator is already active",
+ "Ключ настройки истёк. Начните подключение заново.": "The setup key has expired. Start setup again.",
+ "Код из приложения неверный": "Invalid authenticator code",
+ "Сначала отключите приложение-аутентификатор": "Turn off authenticator app protection first",
+ "Добавьте Unicorn Chat в приложение-аутентификатор. Откройте приложение или введите ключ вручную и выберите «По времени».": "Add Unicorn Chat to your authenticator. Open an authenticator app or enter the key manually and choose a time-based code.",
+ "Ключ настройки": "Setup key",
+ "Открыть аутентификатор": "Open authenticator",
+ "Скопировать ключ": "Copy key",
+ "Шестизначный код из приложения": "Six-digit authenticator code",
+ "Изменение двухфакторной защиты завершит сеансы аккаунта на других устройствах.": "Changing two-factor authentication signs this account out on other devices.",
+ "Подключить приложение": "Connect authenticator",
+ "Отключить защиту по почте": "Disable email verification",
+ "Одноразовые резервные коды": "Single-use backup codes",
+ "Сохраните коды в безопасном месте. Каждый заменяет код из приложения один раз. После закрытия этот список нельзя открыть снова.": "Store these codes somewhere safe. Each replaces an authenticator code once. You can only view this list now.",
+ "Скопировать коды": "Copy codes",
+ "Обновить резервные коды": "Replace backup codes",
+ "Отключить двухфакторную защиту?": "Turn off two-factor authentication?",
+ "Заменить все старые резервные коды?": "Replace all existing backup codes?",
+ "Двухфакторная защита включена.": "Two-factor authentication is on.",
+ "Резервные коды обновлены.": "Backup codes replaced."
+};
+Object.assign(english,authenticatorTranslations);
+for(const dictionary of Object.values(appTranslations)){
+ for(const [key,value] of Object.entries(authenticatorTranslations))dictionary[key]??=value;
+}
+
 const selectedLocale=localStorage.getItem('unicorn-language')||'ru';
 const appLocale=selectedLocale==='ru'||selectedLocale==='en'||Object.hasOwn(appTranslations,selectedLocale)?selectedLocale:'ru';
 

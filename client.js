@@ -1394,16 +1394,37 @@ const dialog=$('settingsDialog'), security=$('security');
 function settingsStatus(text=''){
  $('settingsStatus').textContent=text;$('settingsStatus').hidden=!text;
 }
+let securityMode='', securityBusy=false, securityVersion=0;
 function showSecurity(){
- const enabled=factor==='email';
- $('factorState').textContent=enabled?t('Вход подтверждается по почте'):factor==='legacy'?t('Подключите почту для перехода со старого способа защиты'):t('Защита выключена');
- $('emailAddress').hidden=enabled;
- security.elements.address.required=!enabled;
- $('legacyCode').hidden=factor!=='legacy';
- security.elements.legacyCode.required=factor==='legacy';
- $('securityAction').textContent=enabled?t('Отключить защиту'):t('Включить защиту');
- $('sendSecurityCode').disabled=!mailAvailable;
- $('securityAction').disabled=!mailAvailable;
+ const enabled=factor==='totp', email=factor==='email', setup=securityMode==='setup', emailDisable=securityMode==='email-disable';
+ $('factorState').textContent=t(enabled?'Вход подтверждается в приложении-аутентификаторе':email?'Вход подтверждается по почте':'Защита выключена');
+ $('authenticatorSetup').hidden=!setup;
+ $('authenticatorCodeLabel').hidden=!setup&&!enabled;
+ security.elements.code.required=setup||enabled;
+ security.elements.code.pattern=setup?'[0-9]{6}':'';
+ if(!setup)security.elements.code.removeAttribute('pattern');
+ $('authenticatorCodeLabel').firstChild.nodeValue=t(setup?'Шестизначный код из приложения':'Код из приложения или резервный код');
+ $('factorEmailControls').hidden=!(email&&(setup||emailDisable));
+ security.elements.emailCode.required=email&&(setup||emailDisable);
+ $('sendSecurityCode').disabled=securityBusy||!mailAvailable;
+ $('securityAction').value=enabled?'totp-recovery':setup?'totp-enable':emailDisable?'email-disable':'totp-start';
+ $('securityAction').textContent=t(enabled?'Обновить резервные коды':setup?'Включить защиту':emailDisable?'Отключить защиту':'Подключить приложение');
+ $('securityAction').disabled=securityBusy||(email&&!mailAvailable);
+ $('disableAuthenticator').hidden=!enabled;
+ $('disableAuthenticator').disabled=securityBusy;
+ $('disableEmailFactor').hidden=!email||setup||emailDisable;
+ $('disableEmailFactor').disabled=securityBusy||!mailAvailable;
+ $('cancelAuthenticatorSetup').hidden=!securityMode;
+ $('factorSessionNotice').hidden=!(setup||enabled);
+}
+function clearSecurityFlow(){
+ securityVersion++;securityMode='';securityBusy=false;security.reset();
+ $('authenticatorKey').value='';
+ $('openAuthenticator').removeAttribute('href');
+ $('factorRecoveryCodes').value='';$('factorRecovery').hidden=true;
+}
+function securityMailStatus(){
+ return factor==='email'&&!mailAvailable?t('Отправка кодов по почте ещё не настроена на сервере'):'';
 }
 async function settingsAction(fn){
  settingsStatus();
@@ -1427,7 +1448,7 @@ function selectSettingsPage(page,{focus=true}={}){
   $(item.getAttribute('aria-controls')).hidden=!current;
  }
  if(entry)settingsContent.scrollTop=0;
- settingsStatus(page==='privacy'&&!mailAvailable?t('Отправка кодов по почте ещё не настроена на сервере'):'');
+ settingsStatus(page==='privacy'?securityMailStatus():'');
  if(page==='folders')renderSettingsFolders();
  if(page==='media')$('settingsCallNoise').checked=localStorage.getItem('unicorn-call-noise')!=='0';
  if(focus)(entry?$('settingsPageTitle'):settingsNav.querySelector('button')).focus();
@@ -1545,7 +1566,7 @@ function renderSettingsProfile(){
  $('settingsUsername').textContent=selfProfile?.username?'@'+selfProfile.username:'';
 }
 $('settings').onclick=()=>{
- security.reset();showSecurity();updatePreferences();renderSettingsProfile();
+ clearSecurityFlow();showSecurity();updatePreferences();renderSettingsProfile();
  $('settingsLanguageName').textContent=$('settingsLanguage').selectedOptions[0]?.textContent||'';
  selectSettingsPage(settingsNarrow.matches?'':'account',{focus:false});
  dialog.showModal();
@@ -1666,7 +1687,7 @@ editProfile.onsubmit=async event=>{
  finally{button.disabled=false;}
 };
 $('closeSettings').onclick=()=>dialog.close();
-dialog.onclose=()=>{security.reset();stopSettingsCamera();};
+dialog.onclose=()=>{clearSecurityFlow();stopSettingsCamera();};
 async function changeAvatar(file){
  const input=$('avatarFile'), remove=$('removeAvatar');
  input.disabled=true;remove.disabled=true;
@@ -1684,23 +1705,63 @@ $('avatarFile').onchange=event=>{
  changeAvatar(file);
 };
 $('removeAvatar').onclick=()=>changeAvatar(new File([],'empty'));
+function runSecurity(action,payload,onSuccess){
+ if(securityBusy)return;
+ const stamp=securityVersion;
+ securityBusy=true;showSecurity();settingsStatus();
+ return api('security',{...payload,action}).then(result=>{
+  if(stamp===securityVersion&&dialog.open)onSuccess(result);
+ }).catch(error=>{
+  if(stamp===securityVersion&&dialog.open)settingsStatus(error.message);
+ }).finally(()=>{
+  if(stamp===securityVersion){securityBusy=false;showSecurity();}
+ });
+}
+const securityFormData=()=>Object.fromEntries(new FormData(security));
 $('sendSecurityCode').onclick=()=>{
- if(!security.elements.password.reportValidity()||!security.elements.address.reportValidity())return;
- settingsAction(async()=>{
-  await api('security',{...Object.fromEntries(new FormData(security)),action:factor==='email'?'send-disable':'send-enable'});
+ if(!security.elements.password.reportValidity())return;
+ runSecurity(securityMode==='setup'?'totp-send-email':'send-disable',securityFormData(),()=>{
   settingsStatus(t('Код отправлен. Проверьте почту и папку «Спам».'));
-  security.elements.code.focus();
+  security.elements.emailCode.focus();
  });
 };
+$('cancelAuthenticatorSetup').onclick=()=>{clearSecurityFlow();showSecurity();settingsStatus(securityMailStatus());};
 security.onsubmit=event=>{
  event.preventDefault();
- settingsAction(async()=>{
-  const action=factor==='email'?'disable':'enable';
-  await api('security',{...Object.fromEntries(new FormData(security)),action});
-  factor=action==='enable'?'email':'off';security.reset();showSecurity();
-  settingsStatus(action==='enable'?t('Защита по почте включена.'):t('Защита по почте отключена.'));
+ const action=event.submitter?.value||$('securityAction').value;
+ const form=securityFormData();
+ if(action==='totp-start'){
+  return runSecurity(action,form,({key,uri})=>{
+   securityMode='setup';$('authenticatorKey').value=key;$('openAuthenticator').href=uri;
+   showSecurity();$('authenticatorKey').focus();
+  });
+ }
+ if(action==='email-disable-start'){
+  return runSecurity('send-disable',form,()=>{
+   securityMode='email-disable';showSecurity();
+   settingsStatus(t('Код отправлен. Проверьте почту и папку «Спам».'));
+   security.elements.emailCode.focus();
+  });
+ }
+ if(action==='email-disable')form.code=form.emailCode;
+ if(action==='totp-disable'&&!confirm(t('Отключить двухфакторную защиту?')))return;
+ if(action==='totp-recovery'&&!confirm(t('Заменить все старые резервные коды?')))return;
+ return runSecurity(action==='email-disable'?'disable':action,form,result=>{
+  factor=result.factor||'off';
+  clearSecurityFlow();showSecurity();
+  if(result.codes){
+   $('factorRecoveryCodes').value=result.codes.join('\n');$('factorRecovery').hidden=false;
+   $('factorRecoveryCodes').focus();
+  }
+  settingsStatus(t(factor==='off'?'Защита выключена':action==='totp-enable'?'Двухфакторная защита включена.':'Резервные коды обновлены.'));
  });
 };
+async function copySecurityValue(input){
+ try{await navigator.clipboard.writeText(input.value);settingsStatus(t('Скопировано'));}
+ catch{input.focus();input.select();}
+}
+$('copyAuthenticatorKey').onclick=()=>copySecurityValue($('authenticatorKey'));
+$('copyFactorRecovery').onclick=()=>copySecurityValue($('factorRecoveryCodes'));
 function resetAccount(){
  dialog.close();sessionsDialog.close();editDialog.close();community?.close();$('addDialog').close();$('peopleSearchDialog').close();
  activityEpoch++;activityAnnounced='';lastDetectedActivity=null;

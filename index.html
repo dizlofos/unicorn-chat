@@ -204,13 +204,32 @@
   <button id="systemNotifications" type="button" class="alt">Разрешить системные уведомления</button>
   <small>Оповещения приходят, пока чат открыт.</small></div></section>
   <section id="settings-privacy" class="settings-page" aria-labelledby="settingsPageTitle" hidden><div class="settings-card"><button id="openSessions" type="button" class="alt">Активные сеансы</button></div>
-  <section><h3>Двухфакторная защита</h3><p id="factorState"></p><form id="security">
-<label>Текущий пароль<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
-<label id="emailAddress">Ваш email<input name="address" type="email" autocomplete="email" maxlength="254"></label>
-<button id="sendSecurityCode" type="button" class="alt">Отправить код на почту</button>
-<label>Шестизначный код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
-<label id="legacyCode" hidden>Код из прежнего аутентификатора или резервный код<input name="legacyCode" maxlength="20"></label>
-<button id="securityAction">Включить защиту</button></form></section>
+  <section><h3>Двухфакторная защита</h3><p id="factorState"></p><form id="security" class="factor-form">
+   <label>Текущий пароль<input name="password" type="password" autocomplete="current-password" maxlength="128" required></label>
+   <div id="authenticatorSetup" class="factor-panel" hidden>
+    <p>Добавьте Unicorn Chat в приложение-аутентификатор. Откройте приложение или введите ключ вручную и выберите «По времени».</p>
+    <label>Ключ настройки<input id="authenticatorKey" type="text" readonly spellcheck="false" dir="ltr"></label>
+    <div class="factor-actions"><a id="openAuthenticator">Открыть аутентификатор</a><button type="button" class="alt" id="copyAuthenticatorKey">Скопировать ключ</button></div>
+   </div>
+   <label id="authenticatorCodeLabel" hidden>Код из приложения или резервный код<input name="code" type="text" maxlength="20" autocomplete="one-time-code" spellcheck="false"></label>
+   <div id="factorEmailControls" hidden>
+    <button id="sendSecurityCode" type="button" class="alt">Отправить код на почту</button>
+    <label>Шестизначный код из письма<input name="emailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"></label>
+   </div>
+   <p id="factorSessionNotice" hidden>Изменение двухфакторной защиты завершит сеансы аккаунта на других устройствах.</p>
+   <div class="factor-actions">
+    <button id="securityAction" type="submit">Подключить приложение</button>
+    <button id="disableAuthenticator" type="submit" class="alt" value="totp-disable" hidden>Отключить защиту</button>
+    <button id="disableEmailFactor" type="submit" class="alt" value="email-disable-start" hidden>Отключить защиту по почте</button>
+    <button id="cancelAuthenticatorSetup" type="button" class="alt" hidden>Отмена</button>
+   </div>
+  </form>
+  <div id="factorRecovery" class="factor-panel" hidden>
+   <h4>Одноразовые резервные коды</h4>
+   <p>Сохраните коды в безопасном месте. Каждый заменяет код из приложения один раз. После закрытия этот список нельзя открыть снова.</p>
+   <textarea id="factorRecoveryCodes" aria-label="Одноразовые резервные коды" readonly rows="5" spellcheck="false" dir="ltr"></textarea>
+   <button id="copyFactorRecovery" type="button" class="alt">Скопировать коды</button>
+  </div></section>
   <section id="mobileActivitySetting" class="settings-options" hidden><h3>Активность на телефоне</h3>
 <form id="mobileActivityForm"><label for="mobileActivityChoice">Показывать собеседникам</label>
 <select id="mobileActivityChoice"><option value="">Не показывать</option></select>

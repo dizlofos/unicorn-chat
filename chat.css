@@ -503,3 +503,14 @@ body { font-size:1rem }
  .settings-content { padding:1rem .85rem max(1rem,env(safe-area-inset-bottom)) }
  .conversation-bar { min-height:3.375rem }
 }
+
+.factor-form,.factor-panel { display:grid; gap:.625rem }
+.factor-panel { padding:.75rem; border:1px solid var(--border); border-radius:11px; background:var(--panel) }
+.factor-form + .factor-panel { margin-top:.85rem }
+.factor-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem }
+.factor-actions a { padding-block:.35rem; padding-inline:.2rem }
+.factor-form p,.factor-panel p { margin:0; color:var(--muted); font-size:.875rem }
+.factor-panel input,.factor-panel textarea { width:100%; font-family:ui-monospace,monospace }
+.factor-panel textarea { resize:vertical }
+.factor-panel > button { justify-self:start }
+.factor-panel button,.factor-form button { margin-top:0 }

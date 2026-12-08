@@ -3,6 +3,7 @@ import http from 'node:http';
 import {createBotApi} from './bot-api.mjs';
 import {createModeration} from './moderation.mjs';
 import {createDiscovery} from './discovery.mjs';
+import {authenticatorKey,authenticatorVault,codeStep} from './two-factor.mjs';
 import {telegramImportAvailable,telegramPackName,telegramStickers,stickerMime,stickerImportLimit,stickerImportBytes,stickerFileLimit} from './telegram-stickers.mjs';
 import {fileURLToPath} from 'node:url';
 import {DatabaseSync} from 'node:sqlite';
@@ -19,6 +20,8 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, sender TEXT, recipie
 CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY,a TEXT,b TEXT,board TEXT,turn TEXT,result TEXT);`);
 db.exec(`CREATE TABLE IF NOT EXISTS profiles(name TEXT PRIMARY KEY, avatar BLOB, mime TEXT, secret TEXT, pending TEXT, last_step INTEGER, recovery TEXT);`);
 db.exec(`CREATE TABLE IF NOT EXISTS email_factors(name TEXT PRIMARY KEY, address TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS authenticator_setup(name TEXT PRIMARY KEY, token TEXT NOT NULL, seed TEXT NOT NULL, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS factor_attempts(name TEXT, purpose TEXT, failures INTEGER NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(name,purpose));
 CREATE TABLE IF NOT EXISTS email_codes(name TEXT, purpose TEXT, address TEXT, hash TEXT,
   expires INTEGER, sent INTEGER, attempts INTEGER, PRIMARY KEY(name,purpose));`);
 db.exec(`CREATE TABLE IF NOT EXISTS device_sessions(device TEXT, token TEXT UNIQUE, PRIMARY KEY(device,token));
@@ -229,23 +232,12 @@ function verifyEmailCode(name,purpose,address,code){
   db.prepare('DELETE FROM email_codes WHERE name=? AND purpose=?').run(name,purpose);
   return true;
 }
-function otpStep(secret,code){
-  if(typeof code!=='string'||!/^\d{6}$/.test(code))return null;
-  const now=Math.floor(Date.now()/30000);
-  for(const step of [now,now-1,now+1]){
-    const counter=Buffer.alloc(8);counter.writeBigUInt64BE(BigInt(step));
-    const hash=createHmac('sha1',Buffer.from(secret,'hex')).update(counter).digest();
-    const expected=String((hash.readUInt32BE(hash.at(-1)&15)&0x7fffffff)%1000000).padStart(6,'0');
-    if(timingSafeEqual(Buffer.from(expected),Buffer.from(code)))return step;
-  }
-  return null;
-}
 const digest=code=>createHash('sha256').update(code).digest('hex');
 const profile=name=>db.prepare('SELECT * FROM profiles WHERE name=?').get(name);
 function secondFactor(name,settings,code){
   if(typeof code!=='string')return false;
   code=code.trim().toLowerCase();
-  const step=otpStep(settings.secret,code);
+  const step=/^\d{6}$/.test(code)?codeStep(vault.open(name,settings.secret),code):null;
   if(step!==null&&step>(settings.last_step??-1)){
     db.prepare('UPDATE profiles SET last_step=? WHERE name=?').run(step,name);return true;
   }
@@ -255,6 +247,75 @@ function secondFactor(name,settings,code){
   codes.splice(index,1);
   db.prepare('UPDATE profiles SET recovery=? WHERE name=?').run(JSON.stringify(codes),name);
   return true;
+}
+const vault=authenticatorVault(process.env.TOTP_KEY_FILE||dir+'/authenticator.key');
+const factorAttempts=db.prepare('SELECT failures,expires FROM factor_attempts WHERE name=? AND purpose=?');
+const windowMs=10*60*1000;
+function checkFactorAttempt(name,purpose,verify){
+ const now=Date.now(), previous=factorAttempts.get(name,purpose);
+ const active=previous?.expires>now;
+ if(active&&previous.failures>=8)fail(429,'Слишком много попыток. Попробуйте через 10 минут.');
+ if(verify()){
+  db.prepare('DELETE FROM factor_attempts WHERE name=? AND purpose=?').run(name,purpose);
+  return true;
+ }
+ db.prepare(`INSERT INTO factor_attempts VALUES(?,?,?,?) ON CONFLICT(name,purpose)
+  DO UPDATE SET failures=excluded.failures,expires=excluded.expires`).run(name,purpose,active?previous.failures+1:1,active?previous.expires:now+windowMs);
+ return false;
+}
+function replaceRecoveryCodes(name){
+ const codes=Array.from({length:10},()=>randomBytes(10).toString('hex'));
+ db.prepare('UPDATE profiles SET recovery=? WHERE name=?').run(JSON.stringify(codes.map(digest)),name);
+ return codes;
+}
+function revokeFactorSessions(name,token){
+ db.prepare('DELETE FROM sessions WHERE name=? AND token<>?').run(name,token);
+ db.prepare('DELETE FROM device_sessions WHERE token NOT IN (SELECT token FROM sessions)').run();
+}
+function authenticatorSettings(name,token,{action,code,emailCode},settings,email){
+ if(action==='totp-start'){
+  if(settings?.secret&&!email)fail(409,'Аутентификатор уже подключён');
+  const secret=randomBytes(20);
+  db.prepare('DELETE FROM authenticator_setup WHERE expires<=?').run(Date.now());
+  db.prepare('INSERT OR REPLACE INTO authenticator_setup VALUES(?,?,?,?)')
+    .run(name,token,vault.seal(name,secret),Date.now()+windowMs);
+  const username=db.prepare('SELECT username FROM identities WHERE account=?').get(name).username;
+  const key=authenticatorKey(secret);
+  const uri='otpauth://totp/'+encodeURIComponent('Unicorn Chat:'+username)+'?'+new URLSearchParams({secret:key,issuer:'Unicorn Chat'});
+  return {key,uri};
+ }
+ if(action==='totp-enable'){
+  if(settings?.secret&&!email)fail(409,'Аутентификатор уже подключён');
+  const pending=db.prepare('SELECT seed FROM authenticator_setup WHERE name=? AND token=? AND expires>?').get(name,token,Date.now());
+  if(!pending)fail(409,'Ключ настройки истёк. Начните подключение заново.');
+  let step;
+  if(!checkFactorAttempt(name,'setup',()=>{step=codeStep(vault.open(name,pending.seed),code);return step!==null;}))
+   fail(400,'Код из приложения неверный');
+  if(email&&!verifyEmailCode(name,'totp-migration',email,emailCode))fail(400,'Код из письма неверный или истёк');
+  db.exec('BEGIN');
+  try{
+   db.prepare(`INSERT INTO profiles(name,secret,last_step) VALUES(?,?,?) ON CONFLICT(name)
+    DO UPDATE SET secret=excluded.secret,pending=NULL,last_step=excluded.last_step`).run(name,pending.seed,step);
+   const codes=replaceRecoveryCodes(name);
+   db.prepare('DELETE FROM authenticator_setup WHERE name=?').run(name);
+   db.prepare('DELETE FROM email_factors WHERE name=?').run(name);
+   db.prepare('DELETE FROM email_codes WHERE name=?').run(name);
+   revokeFactorSessions(name,token);
+   db.exec('COMMIT');
+   return {factor:'totp',codes};
+  }catch(error){db.exec('ROLLBACK');throw error;}
+ }
+ if(!settings?.secret||email)fail(409,'Обновите настройки и попробуйте снова');
+ if(!checkFactorAttempt(name,'totp',()=>secondFactor(name,settings,code)))fail(400,'Неверный или уже использованный код');
+ if(action==='totp-recovery')return {factor:'totp',codes:replaceRecoveryCodes(name)};
+ db.exec('BEGIN');
+ try{
+  db.prepare('UPDATE profiles SET secret=NULL,pending=NULL,last_step=NULL,recovery=NULL WHERE name=?').run(name);
+  db.prepare('DELETE FROM authenticator_setup WHERE name=?').run(name);
+  revokeFactorSessions(name,token);
+  db.exec('COMMIT');
+ }catch(error){db.exec('ROLLBACK');throw error;}
+ return {factor:'off'};
 }
 function stickerType(file){
   const mime=stickerMime(file);
@@ -417,8 +478,8 @@ http.createServer(async(req,res)=>{
         }
         if(!verifyEmailCode(name,'login',email,code))
           return reply({error:'Код неверный или истёк. Запросите новый при необходимости.',secondFactor:'email'},401);
-      }else if(settings?.secret&&!secondFactor(name,settings,code)){
-        return reply({error:code?'Неверный или уже использованный код':'Введите код из приложения или резервный код',secondFactor:'legacy'},401);
+      }else if(settings?.secret&&(!code||!checkFactorAttempt(name,'totp',()=>secondFactor(name,settings,code)))){
+        return reply({error:code?'Неверный или уже использованный код':'Введите код из приложения или резервный код',secondFactor:'totp'},401);
       }
       const activeToken=randomBytes(32).toString('hex');
       const deviceToken=device||randomBytes(32).toString('hex');
@@ -836,7 +897,7 @@ http.createServer(async(req,res)=>{
         const latest=person.latest>cleared?person.latest:0;
         if(deleted&&!latest)return null;
         return {...person,latest,unread:latest?person.unread:0,archived,manualUnread:unread,muted,folder,blocked,cleared};
-      }).filter(Boolean).sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'legacy':'off',mailAvailable,deviceToken:device||null});
+      }).filter(Boolean).sort((a,b)=>(b.latest||0)-(a.latest||0)||a.name.localeCompare(b.name)),avatar:!!mine?.avatar,factor:emailFactor(me)?'email':mine?.secret?'totp':'off',mailAvailable,deviceToken:device||null});
     }
     if(!post&&p==='/api/avatar'){
       const target=url.searchParams.get('name');
@@ -852,10 +913,16 @@ http.createServer(async(req,res)=>{
       return reply({});
     }
     if(post&&p==='/api/security'){
-      const {action,password,code,legacyCode,address}=await json(req);
+      const {action,password,code,address,emailCode}=await json(req);
       const user=db.prepare('SELECT salt,hash FROM users WHERE name=?').get(me);
-      if(typeof password!=='string'||password.length>128||!timingSafeEqual(scryptSync(password,user.salt,64),user.hash))fail(403,'Неверный пароль');
+      if(!checkFactorAttempt(me,'password',()=>typeof password==='string'&&password.length<=128
+        &&timingSafeEqual(scryptSync(password,user.salt,64),user.hash)))fail(403,'Неверный пароль');
       const settings=profile(me), email=emailFactor(me);
+      if(action==='totp-send-email'&&email){
+        await sendCode(me,'totp-migration',email);return reply({});
+      }
+      if(['totp-start','totp-enable','totp-disable','totp-recovery'].includes(action))
+        return reply(authenticatorSettings(me,token,{action,code,emailCode},settings,email));
       if((action==='send-enable'||action==='enable')&&!email){
         const target=typeof address==='string'?address.trim().toLowerCase():'';
         if(target.length>254||!/^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(target))fail(400,'Введите корректный email');
@@ -868,7 +935,7 @@ http.createServer(async(req,res)=>{
             db.exec('COMMIT');
             fail(400,'Код из письма неверный или истёк');
           }
-          if(settings?.secret&&!secondFactor(me,settings,legacyCode))fail(400,'Введите действующий код прежней защиты');
+          if(settings?.secret)fail(409,'Сначала отключите приложение-аутентификатор');
           db.prepare('INSERT INTO email_factors VALUES(?,?)').run(me,target);
           db.prepare('UPDATE profiles SET secret=NULL,pending=NULL,last_step=NULL,recovery=NULL WHERE name=?').run(me);
           db.exec('COMMIT');
